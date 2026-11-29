@@ -89,6 +89,7 @@ STATE = {
 }
 
 CLIENTS = {}
+CLIENT_RUN_TASKS = {}
 SLOT_USER_IDS = {}
 OWN_USER_IDS = set()
 NC_TASKS = {}
@@ -141,7 +142,7 @@ def ensure_acc_state(slot: str):
 
 
 # =====================================================================
-# 1. INSTANT THREADED HEALTH SERVER (SO_REUSEADDR — PREVENTS EXIT)
+# 1. INSTANT THREADED HEALTH SERVER (SO_REUSEADDR — CRONJOB KEEP-ALIVE)
 # =====================================================================
 
 class ReusableHTTPServer(ThreadingHTTPServer):
@@ -151,10 +152,11 @@ class ReusableHTTPServer(ThreadingHTTPServer):
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        connected = sum(1 for c in CLIENTS.values() if c and c.is_connected())
         self.send_response(200)
         self.send_header("Content-type", "text/plain; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"OK - 5.py Unified Isolated Userbot Running")
+        self.wfile.write(f"OK - 5.py Running | Connected: {connected}/5".encode("utf-8"))
 
     def do_HEAD(self):
         self.send_response(200)
@@ -347,8 +349,30 @@ def stop_nc_loop(slot: str, chat_id: int):
 
 
 # =====================================================================
-# 4. SAFE NON-INTERACTIVE CLIENT CONNECTOR
+# 4. PERSISTENT MTPROTO RUNNER & SAFE CLIENT CONNECTOR
 # =====================================================================
+
+def keep_client_alive(slot: str, client: TelegramClient):
+    """Telethon socket loop ko active rakhta hai taaki 5 min baad updates band na hon."""
+    old_task = CLIENT_RUN_TASKS.get(slot)
+    if old_task and not old_task.done():
+        old_task.cancel()
+
+    async def _runner():
+        while STATE["enabled"].get(slot, True) and CLIENTS.get(slot) is client:
+            try:
+                if not client.is_connected():
+                    await client.connect()
+                await client.catch_up()
+                await client.run_until_disconnected()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                print(f"⚠️ {slot} socket dropped ({e}), reconnecting in 3s...", flush=True)
+                await asyncio.sleep(3)
+
+    CLIENT_RUN_TASKS[slot] = asyncio.create_task(_runner())
+
 
 async def connect_client_safe(slot: str, session_str: str):
     cleaned = clean_session_str(session_str)
@@ -360,10 +384,11 @@ async def connect_client_safe(slot: str, session_str: str):
             StringSession(cleaned),
             API_ID,
             API_HASH,
-            entity_cache_limit=40,
+            entity_cache_limit=50,
             flood_sleep_threshold=30,
-            connection_retries=5,
-            retry_delay=2
+            connection_retries=-1,
+            retry_delay=2,
+            auto_reconnect=True
         )
         await client.connect()
         if not await client.is_user_authorized():
@@ -424,6 +449,9 @@ def register_handlers(client: TelegramClient, slot: str):
                     return
 
                 me = await test_client.get_me()
+                old_task = CLIENT_RUN_TASKS.pop(target_slot, None)
+                if old_task and not old_task.done():
+                    old_task.cancel()
                 old_client = CLIENTS.get(target_slot)
                 if old_client:
                     try:
@@ -437,6 +465,7 @@ def register_handlers(client: TelegramClient, slot: str):
                 STATE["sessions"][target_slot] = new_sess
                 STATE["enabled"][target_slot] = True
                 register_handlers(test_client, target_slot)
+                keep_client_alive(target_slot, test_client)
                 await save_state()
 
                 await event.edit(
@@ -459,6 +488,9 @@ def register_handlers(client: TelegramClient, slot: str):
                 if target_slot == "acc1":
                     return await event.edit("⚠️ Primary account (`acc1`) ko off nahi kiya ja sakta.")
                 STATE["enabled"][target_slot] = False
+                old_task = CLIENT_RUN_TASKS.pop(target_slot, None)
+                if old_task and not old_task.done():
+                    old_task.cancel()
                 for k in list(NC_TASKS.keys()):
                     if k.startswith(f"{target_slot}_"):
                         NC_TASKS[k].cancel()
@@ -482,6 +514,7 @@ def register_handlers(client: TelegramClient, slot: str):
                 if c:
                     CLIENTS[target_slot] = c
                     register_handlers(c, target_slot)
+                    keep_client_alive(target_slot, c)
                     await save_state()
                     await event.edit(f"🟢 `{target_slot.upper()}` turned **ON**.")
                 else:
@@ -495,6 +528,9 @@ def register_handlers(client: TelegramClient, slot: str):
             if mode == "off":
                 for s in ["acc2", "acc3", "acc4", "acc5"]:
                     STATE["enabled"][s] = False
+                    old_task = CLIENT_RUN_TASKS.pop(s, None)
+                    if old_task and not old_task.done():
+                        old_task.cancel()
                     for k in list(NC_TASKS.keys()):
                         if k.startswith(f"{s}_"):
                             NC_TASKS[k].cancel()
@@ -520,6 +556,7 @@ def register_handlers(client: TelegramClient, slot: str):
                     if c:
                         CLIENTS[s] = c
                         register_handlers(c, s)
+                        keep_client_alive(s, c)
                         started.append(s)
                     await asyncio.sleep(1.5)
                 await save_state()
@@ -534,7 +571,7 @@ def register_handlers(client: TelegramClient, slot: str):
                 c = CLIENTS.get(s)
                 is_up = bool(c and c.is_connected())
                 en = STATE["enabled"].get(s, True)
-                status_icon = "🟢 ON" if is_up else ("🟡 Enabled (Disconnected)" if en else "🔴 OFF")
+                status_icon = "🟢 ON" if is_up else ("🟡 Enabled (Reconnecting)" if en else "🔴 OFF")
                 lines.append(f"• **{s.upper()}**: {status_icon}")
             await event.edit("\n".join(lines))
 
@@ -1608,26 +1645,50 @@ def register_handlers(client: TelegramClient, slot: str):
 
 
 # =====================================================================
-# 6. MEMORY CLEANUP LOOP (RENDER 512MB SAFE)
+# 6. WATCHDOG & SAFE MEMORY CLEANUP (PREVENTS 5-MIN SILENT FREEZE)
 # =====================================================================
 
-async def ram_cleaner_loop():
+async def connection_watchdog_loop():
+    """Har 30 second mein check karta hai ki sabhi enabled accounts connected rahein aur updates receive karein."""
     while True:
-        await asyncio.sleep(180)
-        for c in CLIENTS.values():
-            if c and hasattr(c, "_entity_cache") and len(c._entity_cache) > 80:
-                c._entity_cache.clear()
+        await asyncio.sleep(30)
+        for slot in ["acc1", "acc2", "acc3", "acc4", "acc5"]:
+            if not STATE["enabled"].get(slot, True):
+                continue
+            client = CLIENTS.get(slot)
+            if client is None:
+                sess = clean_session_str(STATE["sessions"].get(slot, ""))
+                if sess:
+                    new_c = await connect_client_safe(slot, sess)
+                    if new_c:
+                        CLIENTS[slot] = new_c
+                        register_handlers(new_c, slot)
+                        keep_client_alive(slot, new_c)
+                        print(f"🔄 Watchdog reconnected {slot}!", flush=True)
+            elif not client.is_connected():
+                try:
+                    await client.connect()
+                    await client.catch_up()
+                    keep_client_alive(slot, client)
+                    print(f"🔄 Watchdog restored socket for {slot}!", flush=True)
+                except Exception:
+                    pass
+
+
+async def ram_cleaner_loop():
+    """Safe RAM garbage collection without wiping active Telethon update states."""
+    while True:
+        await asyncio.sleep(600)
         if len(ROTATION_IDX) > 200:
             ROTATION_IDX.clear()
         gc.collect()
 
 
 # =====================================================================
-# 7. MAIN BOOTSTRAP (UNBREAKABLE — NEVER EXITS EARLY)
+# 7. MAIN BOOTSTRAP
 # =====================================================================
 
 async def boot_accounts():
-    """Background mein non-blocking tarike se saare accounts connect karta hai."""
     await asyncio.sleep(1.5)
 
     acc1_sess = clean_session_str(STATE["sessions"].get("acc1", ""))
@@ -1650,6 +1711,7 @@ async def boot_accounts():
                         print("✅ Primary account (acc1) restored from Saved Messages!", flush=True)
 
                 register_handlers(c1, "acc1")
+                keep_client_alive("acc1", c1)
         except BaseException as e:
             print(f"❌ Primary account (acc1) error: {e}", flush=True)
 
@@ -1665,19 +1727,20 @@ async def boot_accounts():
             if client:
                 CLIENTS[slot] = client
                 register_handlers(client, slot)
+                keep_client_alive(slot, client)
                 print(f"✅ {slot} connected!", flush=True)
             await asyncio.sleep(1.2)
         except BaseException as e:
             print(f"❌ {slot} start failed: {e}", flush=True)
 
-    print("🚀 Unified 5.py Userbot ready! All commands & auto-persistence active.", flush=True)
+    print("🚀 Unified 5.py Userbot ready! Persistent MTProto loop & Watchdog active.", flush=True)
 
 
 async def main():
     asyncio.create_task(boot_accounts())
+    asyncio.create_task(connection_watchdog_loop())
     asyncio.create_task(ram_cleaner_loop())
 
-    # Infinite keep-alive loop: script kabhi exit nahi hogi
     while True:
         try:
             await asyncio.sleep(60)
