@@ -8,7 +8,7 @@ import asyncio
 import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from telethon import TelegramClient, events, functions, types
+from telethon import TelegramClient, events, functions, types, utils
 from telethon.sessions import StringSession
 from telethon.errors import FloodWaitError
 
@@ -88,59 +88,49 @@ STATE = {
     "accounts": {}
 }
 
-CLIENTS = {}          # {"acc1": TelegramClient, ...}
-SLOT_USER_IDS = {}    # {"acc1": 123456789, ...} -> Strict identity map
-OWN_USER_IDS = set()  # All 5 bot user IDs
-NC_TASKS = {}         # {"acc1_chatid": asyncio.Task}
-NC_WIZARD = {}        # {"acc1_chatid": {"step": 1, "titles": [], "target_cid": cid}}
-SPAM_TASKS = {}       # {"acc1_chatid": asyncio.Task}
-ROTATION_IDX = {}     # Runtime rotation counters (RAM only)
+CLIENTS = {}
+SLOT_USER_IDS = {}
+OWN_USER_IDS = set()
+NC_TASKS = {}
+NC_WIZARD = {}
+SPAM_TASKS = {}
+ROTATION_IDX = {}
 SAVE_LOCK = None
 
 
 def ensure_acc_state(slot: str):
-    """Har account (acc1..acc5) ke liye alag independent settings dictionary banata hai."""
     if slot not in STATE["accounts"]:
         STATE["accounts"][slot] = {
-            # Pinning
             "pin_chats": [],
             "pin_all": False,
             "pin_except": [],
             "pindel_chats": [],
             "pindel_all": False,
-            # NC (Title Changer) & GC Lock
             "nc_titles": list(DEFAULT_NC_TITLES),
             "nc_active": {},
             "gc_lock": {},
             "delname_chats": [],
             "target_delname": [],
-            # Target NC Alerts & Lock
             "target_nc_reply": [],
             "target_nc_mute": [],
             "target_nc_lock": [],
-            # Target Messages (Multi-user)
             "target_reply_rot": [],
             "targets_custom": {},
             "target_mute": [],
             "target_lock": [],
-            # Exceptional Unmute List (Per-account isolated)
             "unmuted_exceptions": [],
-            # Group Controls
             "replyall_chats": [],
             "gc_msgs": list(DEFAULT_GC_MSGS),
             "mutegc_chats": [],
             "lockall_chats": [],
-            # DM Controls
             "dm_reply_chats": [],
             "dm_msgs": list(DEFAULT_DM_MSGS),
             "dm_mute_chats": [],
             "dm_lock_chats": [],
             "muteall": False,
-            # Reactions
             "react_targets": {},
             "react_all": "",
             "react_all_chats": {},
-            # Live Custom Commands (*addcmd)
             "custom_cmds": {}
         }
     else:
@@ -184,7 +174,6 @@ def start_web_server_thread():
 # =====================================================================
 
 async def save_state():
-    """Saari per-account settings, custom commands aur sessions ko acc1 ke Saved Messages mein save karta hai."""
     global SAVE_LOCK
     primary = CLIENTS.get("acc1")
     if not primary or not primary.is_connected():
@@ -198,7 +187,6 @@ async def save_state():
             compact_json = json.dumps(STATE, separators=(",", ":"), ensure_ascii=False)
             payload = f"{BACKUP_TAG}\n```json\n{compact_json}\n```"
 
-            # Telegram 4096 char limit protection
             if len(payload) > 4050:
                 for acc in STATE["accounts"].values():
                     for k in ["target_mute", "target_lock", "target_reply_rot", "pin_chats", "unmuted_exceptions"]:
@@ -222,7 +210,6 @@ async def save_state():
 
 
 async def load_state():
-    """Render restart ya 15-min sleep ke baad Saved Messages se purani settings restore karta hai."""
     primary = CLIENTS.get("acc1")
     if not primary or not primary.is_connected():
         return
@@ -265,7 +252,6 @@ def _extract_peer_token(tok: str) -> str:
 
 
 async def resolve_target_chat(client: TelegramClient, event, arg_str: str = ""):
-    """Kisi bhi chat se command chalane ke liye @username, t.me/link ya -100chatid resolve karta hai."""
     arg_str = (arg_str or "").strip()
     if not arg_str:
         return event.chat_id, ""
@@ -275,7 +261,7 @@ async def resolve_target_chat(client: TelegramClient, event, arg_str: str = ""):
     if last_tok.startswith("@") or re.match(r"^-?\d{5,}$", last_tok):
         try:
             ent = await client.get_entity(int(last_tok) if last_tok.lstrip("-").isdigit() else last_tok)
-            cid = types.utils.get_peer_id(ent)
+            cid = utils.get_peer_id(ent)
             remaining = " ".join(tokens[:-1]).strip()
             return cid, remaining
         except Exception:
@@ -286,7 +272,6 @@ async def resolve_target_chat(client: TelegramClient, event, arg_str: str = ""):
 
 
 async def resolve_target_user(client: TelegramClient, event, arg_str: str = ""):
-    """Reply se ya @username / t.me/link / numeric user ID se target user ID nikalta hai."""
     if event.is_reply:
         rep = await event.get_reply_message()
         if rep and rep.sender_id:
@@ -327,7 +312,6 @@ async def set_chat_title_safe(client: TelegramClient, chat_id: int, title: str):
 
 
 def start_nc_loop(client: TelegramClient, slot: str, chat_id: int, titles: list):
-    """Sirf usi slot ke client par NC loop chalata hai jisne ON kiya tha."""
     task_key = f"{slot}_{chat_id}"
     if task_key in NC_TASKS and not NC_TASKS[task_key].done():
         NC_TASKS[task_key].cancel()
@@ -366,30 +350,34 @@ async def connect_client_safe(slot: str, session_str: str):
     if not cleaned:
         return None
 
-    client = TelegramClient(
-        StringSession(cleaned),
-        API_ID,
-        API_HASH,
-        entity_cache_limit=40,
-        flood_sleep_threshold=30,
-        connection_retries=5,
-        retry_delay=2
-    )
-    await client.connect()
-    if not await client.is_user_authorized():
-        await client.disconnect()
-        print(f"⚠️ {slot}: Session unauthorized/expired.", flush=True)
-        return None
+    try:
+        client = TelegramClient(
+            StringSession(cleaned),
+            API_ID,
+            API_HASH,
+            entity_cache_limit=40,
+            flood_sleep_threshold=30,
+            connection_retries=5,
+            retry_delay=2
+        )
+        await client.connect()
+        if not await client.is_user_authorized():
+            await client.disconnect()
+            print(f"⚠️ {slot}: Session unauthorized/expired.", flush=True)
+            return None
 
-    me = await client.get_me()
-    if me:
-        SLOT_USER_IDS[slot] = me.id
-        OWN_USER_IDS.add(me.id)
-    return client
+        me = await client.get_me()
+        if me:
+            SLOT_USER_IDS[slot] = me.id
+            OWN_USER_IDS.add(me.id)
+        return client
+    except BaseException as e:
+        print(f"⚠️ {slot} connection error (skipped safely): {e}", flush=True)
+        return None
 
 
 # =====================================================================
-# 5. STRICTLY ISOLATED PER-ACCOUNT HANDLERS (ALL LIST 1 + LIST 2 + CUSTOM)
+# 5. STRICTLY ISOLATED PER-ACCOUNT HANDLERS
 # =====================================================================
 
 def register_handlers(client: TelegramClient, slot: str):
@@ -397,10 +385,6 @@ def register_handlers(client: TelegramClient, slot: str):
     my_uid = SLOT_USER_IDS.get(slot)
 
     def is_self_command(event) -> bool:
-        """
-        Strict Guard: Yeh confirm karta hai ki command isi account (slot) se bheji gayi hai,
-        taaki ek hi group mein baaki accounts par kabhi cross-trigger na ho.
-        """
         if not event.out:
             return False
         if my_uid and event.sender_id and event.sender_id != my_uid:
@@ -470,7 +454,6 @@ def register_handlers(client: TelegramClient, slot: str):
                 if target_slot == "acc1":
                     return await event.edit("⚠️ Primary account (`acc1`) ko off nahi kiya ja sakta.")
                 STATE["enabled"][target_slot] = False
-                # Cancel NC/spam tasks belonging ONLY to target_slot
                 for k in list(NC_TASKS.keys()):
                     if k.startswith(f"{target_slot}_"):
                         NC_TASKS[k].cancel()
@@ -537,7 +520,7 @@ def register_handlers(client: TelegramClient, slot: str):
                 await save_state()
                 await event.edit(f"🟢 Active Accounts: `{', '.join(started).upper()}`")
 
-        @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(acc\s+status|accs)$"))
+        @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:acc\s+status|accs)$"))
         async def cmd_acc_status(event):
             if not is_self_command(event):
                 return
@@ -599,7 +582,7 @@ def register_handlers(client: TelegramClient, slot: str):
     # =================================================================
     # STATUS, ALIVE, SAVE & UNIFIED HELP LIST
     # =================================================================
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(alive|ping)$"))
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:alive|ping)$"))
     async def cmd_alive(event):
         if not is_self_command(event):
             return
@@ -667,7 +650,7 @@ def register_handlers(client: TelegramClient, slot: str):
         await save_state()
         await event.edit(f"📌 **Global PinAll ON** (`{slot}`)")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(stop\s+pinall|unpinall)$"))
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+pinall|unpinall)$"))
     async def cmd_stop_pinall(event):
         if not is_self_command(event):
             return
@@ -1448,7 +1431,7 @@ def register_handlers(client: TelegramClient, slot: str):
         cid_s = str(event.chat_id)
         c = ensure_acc_state(slot)
 
-        # 1. NC Interactive Setup Wizard capture (Only for this slot)
+        # 1. NC Interactive Setup Wizard capture
         wiz_key = f"{slot}_{event.chat_id}"
         if wiz_key in NC_WIZARD and not text.startswith("*"):
             wiz = NC_WIZARD[wiz_key]
@@ -1482,180 +1465,4 @@ def register_handlers(client: TelegramClient, slot: str):
                     await event.edit(reply_payload)
                 return
 
-        # 3. Auto-Pin Own Sent Messages (Only for this slot)
-        if text.startswith("*"):
-            return
-        should_pin = (cid_s in c["pin_chats"]) or (c["pin_all"] and cid_s not in c["pin_except"])
-        if should_pin:
-            try:
-                await event.pin(notify=False)
-            except Exception:
-                pass
-
-    # =================================================================
-    # CHAT ACTION LISTENER (STRICTLY THIS SLOT'S RULES ONLY)
-    # =================================================================
-    @client.on(events.ChatAction())
-    async def on_chat_action(event):
-        c = ensure_acc_state(slot)
-        cid_s = str(event.chat_id)
-        actor_id = str(event.user_id) if event.user_id else ""
-
-        # 1. Pin service notification delete (Only if enabled on THIS slot)
-        if event.user_pinned or getattr(event.action_message, "action", None).__class__.__name__ == "MessageActionPinMessage":
-            if c["pindel_all"] or cid_s in c["pindel_chats"]:
-                try:
-                    await event.delete()
-                except Exception:
-                    pass
-
-        # 2. Group Title Change Lock & Delname (Only if enabled on THIS slot)
-        if event.new_title:
-            if cid_s in c["delname_chats"] or (actor_id and actor_id in c["target_delname"]):
-                try:
-                    await event.delete()
-                except Exception:
-                    pass
-
-            locked_title = c["gc_lock"].get(cid_s)
-            if locked_title and event.new_title != locked_title:
-                await set_chat_title_safe(client, event.chat_id, locked_title)
-
-    # =================================================================
-    # INCOMING MESSAGE PROCESSOR (STRICTLY THIS SLOT'S STATE ONLY)
-    # =================================================================
-    @client.on(events.NewMessage(incoming=True))
-    async def on_incoming(event):
-        # Ignore outgoing messages mirrored by Telegram
-        if event.out:
-            return
-        sender_id = event.sender_id
-        if my_uid and sender_id == my_uid:
-            return
-
-        c = ensure_acc_state(slot)
-        uid_s = str(sender_id) if sender_id else ""
-        cid_s = str(event.chat_id)
-        is_group = event.is_group or event.is_channel
-        is_private = event.is_private
-
-        is_own_bot = sender_id in OWN_USER_IDS
-        is_exceptional_unmuted = (uid_s in c["unmuted_exceptions"]) or (cid_s in c["unmuted_exceptions"])
-
-        # 1. Mute Rules (Checked ONLY against THIS slot's state)
-        if not is_own_bot and not is_exceptional_unmuted:
-            if (
-                c["muteall"]
-                or (uid_s and uid_s in c["target_mute"])
-                or (uid_s and uid_s in c["target_lock"])
-                or (uid_s and uid_s in c["target_nc_mute"])
-                or (uid_s and uid_s in c["target_nc_lock"])
-                or (is_group and (cid_s in c["mutegc_chats"] or cid_s in c["lockall_chats"]))
-                or (is_private and (cid_s in c["dm_mute_chats"] or cid_s in c["dm_lock_chats"]))
-            ):
-                try:
-                    await event.delete()
-                    return
-                except Exception:
-                    pass
-
-        # 2. Target NC Reply Callout (Only if set on THIS slot)
-        if uid_s and uid_s in c["target_nc_reply"]:
-            try:
-                sender = await event.get_sender()
-                txt = next_rotating_reply(slot, f"nc_{uid_s}", c["nc_titles"], sender)
-                await event.reply(txt)
-            except Exception:
-                pass
-
-        # 3. Target Custom Text Reply & Target 5-Slot Rotating Reply (Only if set on THIS slot)
-        if uid_s and uid_s in c["targets_custom"]:
-            try:
-                await event.reply(c["targets_custom"][uid_s])
-            except FloodWaitError as fw:
-                await asyncio.sleep(fw.seconds)
-            except Exception:
-                pass
-        elif uid_s and uid_s in c["target_reply_rot"]:
-            try:
-                sender = await event.get_sender()
-                pool = c["gc_msgs"] if is_group else c["dm_msgs"]
-                txt = next_rotating_reply(slot, f"trot_{uid_s}", pool, sender)
-                await event.reply(txt)
-            except Exception:
-                pass
-
-        # 4. Group *replyall (Only if set on THIS slot)
-        if is_group and cid_s in c["replyall_chats"] and not is_own_bot:
-            try:
-                sender = await event.get_sender()
-                txt = next_rotating_reply(slot, f"gc_{cid_s}", c["gc_msgs"], sender)
-                await event.reply(txt)
-            except Exception:
-                pass
-
-        # 5. DM *reply (Only if set on THIS slot)
-        if is_private and cid_s in c["dm_reply_chats"] and not is_own_bot:
-            try:
-                sender = await event.get_sender()
-                txt = next_rotating_reply(slot, f"dm_{cid_s}", c["dm_msgs"], sender)
-                await event.reply(txt)
-            except Exception:
-                pass
-
-        # 6. Auto-React (Only if set on THIS slot)
-        emoji = (
-            c["react_targets"].get(uid_s)
-            or c["react_targets"].get(cid_s)
-            or c["react_all_chats"].get(cid_s)
-            or c["react_all"]
-        )
-        if emoji:
-            try:
-                peer = await event.get_input_chat() or event.chat_id
-                await client(functions.messages.SendReactionRequest(
-                    peer=peer,
-                    msg_id=event.id,
-                    reaction=[types.ReactionEmoji(emoticon=emoji)]
-                ))
-            except Exception:
-                pass
-
-
-# =====================================================================
-# 6. MEMORY CLEANUP LOOP (RENDER 512MB SAFE)
-# =====================================================================
-
-async def ram_cleaner_loop():
-    """Har 3 minute mein unused Telethon entity caches aur Python GC clean karta hai."""
-    while True:
-        await asyncio.sleep(180)
-        for c in CLIENTS.values():
-            if c and hasattr(c, "_entity_cache") and len(c._entity_cache) > 80:
-                c._entity_cache.clear()
-        if len(ROTATION_IDX) > 200:
-            ROTATION_IDX.clear()
-        gc.collect()
-
-
-# =====================================================================
-# 7. MAIN BOOTSTRAP
-# =====================================================================
-
-async def main():
-    acc1_sess = clean_session_str(STATE["sessions"].get("acc1", ""))
-    if acc1_sess:
-        try:
-            c1 = await connect_client_safe("acc1", acc1_sess)
-            if c1:
-                CLIENTS["acc1"] = c1
-                print("✅ Primary account (acc1) connected!", flush=True)
-
-                await load_state()
-
-                restored_acc1 = clean_session_str(STATE["sessions"].get("acc1", ""))
-                if restored_acc1 and restored_acc1 != acc1_sess:
-                    new_c1 = await connect_client_safe("acc1", restored_acc1)
-                    if new_c1:
-                        await c1.disconnect()
-                        CLIENTS["acc1"] = new_c1
+        # 3. Auto-Pin Own Sent Messages
