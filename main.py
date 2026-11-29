@@ -1,4 +1,5 @@
 import os
+import re
 import gc
 import sys
 import json
@@ -19,7 +20,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("Userbot5")
 
-# --- SAFE CREDENTIALS PARSING (Empty Env Var Crash-Proof) ---
+# --- SAFE CREDENTIALS PARSING ---
 _raw_api_id = (os.environ.get("API_ID") or "").strip()
 API_ID = int(_raw_api_id) if _raw_api_id.isdigit() else 2040
 API_HASH = (os.environ.get("API_HASH") or "").strip() or "b18441a1ff607e10a989891a5462e627"
@@ -28,7 +29,7 @@ _raw_port = (os.environ.get("PORT") or "").strip()
 PORT = int(_raw_port) if _raw_port.isdigit() else 10000
 
 INITIAL_SESSIONS = {
-    # PRIMARY ACCOUNT (Isse *set_session chalega & Saved Messages mein backup rahega)
+    # PRIMARY ACCOUNT (acc1)
     "acc1": (os.environ.get("SESSION_1") or "").strip() or (
         "1BVtsOLwBu7MlAul6aus_Dqc-NYeZYb5HzuH4U3tv9BLx7niAQUkiEA4FegpUXFkVyJvWHIChOHyDNhyXnBgqUIHhNXUOH1Q8dhUNBZ3B1eUXCg4AJUG0JwYLC0u0r_zDDbeth-vC3AdTdsincSJKSv9PMvYlTgoAyLlCFfSkhUxZ0Ng6tgmdz0hRhfVBDMrJAOn7rzeC6hTwIiVQNMMI10uYk-6fzqDdpLqAbWRlyFd7fYIZhquSTbXsDN0AFHOVSF3mv0Hh8qDw1be4-Y6Wh4e7d0ZemA9I2P1u4Hq8uAM5yUsKL6Tkj3U8Yfg7aki1Rm-5z-eN3KgIyTjkjaxeFl6GlVZIdAU="
     ),
@@ -51,32 +52,90 @@ START_TIME = time.time()
 
 
 def clean_session_str(raw: str) -> str:
-    """Invisible Unicode spaces (U+3164, U+200B, etc.) aur whitespace hatata hai."""
     if not raw:
         return ""
     return raw.strip(" \n\r\t\u3164\u200b\ufeff")
 
 
-# --- GLOBAL STATE (Per-Account Isolated) ---
+DEFAULT_GC_MSGS = [
+    "Hey @ProfileName, bolo kya kaam hai?",
+    "Abhi busy hoon @ProfileName, baad mein dekhta hoon.",
+    "@ProfileName message mil gaya, wait karo.",
+    "Kya scene hai @ProfileName?",
+    "@ProfileName thodi der mein reply karta hoon."
+]
+
+DEFAULT_DM_MSGS = [
+    "Hey @ProfileName, abhi offline hoon.",
+    "@ProfileName message dekh liya, thodi der mein baat karte hain.",
+    "Busy hoon @ProfileName, urgent ho toh call karna.",
+    "@ProfileName baad mein reply karunga.",
+    "Okay @ProfileName, noted!"
+]
+
+DEFAULT_NC_TITLES = [
+    "⚡ SYSTEM ONLINE ⚡",
+    "🔥 UNSTOPPABLE MODE 🔥",
+    "👑 KING IS HERE 👑",
+    "💀 NO MERCY 💀",
+    "🚀 SPEED 100X 🚀"
+]
+
+# --- GLOBAL STATE (Per-Account Isolated & Serialized to Saved Messages) ---
 STATE = {
     "sessions": {k: clean_session_str(v) for k, v in INITIAL_SESSIONS.items()},
+    "enabled": {"acc1": True, "acc2": True, "acc3": True, "acc4": True, "acc5": True},
     "accounts": {}
 }
 
 CLIENTS = {}
-SPAM_TASKS = {}
+OWN_USER_IDS = set()
+NC_TASKS = {}         # {"acc1_chatid": asyncio.Task}
+NC_WIZARD = {}        # {"acc1_chatid": {"step": 1, "titles": []}}
+SPAM_TASKS = {}       # {"acc1_chatid": asyncio.Task}
+ROTATION_IDX = {}     # Runtime rotation counters (RAM only, no save spam)
 SAVE_LOCK = None
 
 
 def ensure_acc_state(slot: str):
     if slot not in STATE["accounts"]:
         STATE["accounts"][slot] = {
-            "muteall": False,
-            "muted_users": [],
-            "targets": {},
-            "react_targets": {},
-            "react_all": "",
-            "gc_lock": {}
+            # Pinning
+            "pin_chats": [],          # list of str(chat_id)
+            "pin_all": False,
+            "pin_except": [],         # list of str(chat_id)
+            "pindel_chats": [],       # list of str(chat_id)
+            "pindel_all": False,
+            # NC (Title Changer) & GC Lock
+            "nc_titles": list(DEFAULT_NC_TITLES),
+            "nc_active": {},          # {str(chat_id): [t1..t5]}
+            "gc_lock": {},            # {str(chat_id): "locked_name"}
+            "delname_chats": [],      # list of str(chat_id)
+            "target_delname": [],     # list of str(user_id)
+            # Target NC Alerts & Lock
+            "target_nc_reply": [],    # list of str(user_id)
+            "target_nc_mute": [],     # list of str(user_id)
+            "target_nc_lock": [],     # list of str(user_id)
+            # Target Messages (Multi-user)
+            "target_reply_rot": [],   # list of str(user_id) (1-5 rotation)
+            "targets_custom": {},     # {str(user_id): "custom_text"}
+            "target_mute": [],        # list of str(user_id)
+            "target_lock": [],        # list of str(user_id)
+            # Group Controls
+            "replyall_chats": [],     # list of str(chat_id)
+            "gc_msgs": list(DEFAULT_GC_MSGS),
+            "mutegc_chats": [],       # list of str(chat_id)
+            "lockall_chats": [],      # list of str(chat_id)
+            # DM Controls
+            "dm_reply_chats": [],     # list of str(chat_id)
+            "dm_msgs": list(DEFAULT_DM_MSGS),
+            "dm_mute_chats": [],      # list of str(chat_id)
+            "dm_lock_chats": [],      # list of str(chat_id)
+            "muteall": False,         # Global mute
+            # Reactions
+            "react_targets": {},      # {str(user_or_chat_id): "🔥"}
+            "react_all": "",          # global emoji or ""
+            "react_all_chats": {}     # {str(chat_id): "❤️"}
         }
     return STATE["accounts"][slot]
 
@@ -90,7 +149,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-type", "text/plain; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"OK - 5.py Userbot Running")
+        self.wfile.write(b"OK - 5.py Unified Userbot Running")
 
     def do_HEAD(self):
         self.send_response(200)
@@ -101,7 +160,6 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 
 def start_web_server_thread():
-    """Render port check fail na ho isliye startup par hi turant port bind karta hai."""
     try:
         server = ThreadingHTTPServer(("0.0.0.0", PORT), HealthHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -116,7 +174,7 @@ def start_web_server_thread():
 # =====================================================================
 
 async def save_state():
-    """Settings aur updated sessions ko Primary Account (acc1) ke Saved Messages mein save karta hai."""
+    """Settings aur sessions ko Primary Account (acc1) ke Saved Messages mein save karta hai."""
     global SAVE_LOCK
     primary = CLIENTS.get("acc1")
     if not primary or not primary.is_connected():
@@ -130,10 +188,12 @@ async def save_state():
             compact_json = json.dumps(STATE, separators=(",", ":"), ensure_ascii=False)
             payload = f"{BACKUP_TAG}\n```json\n{compact_json}\n```"
 
+            # Telegram 4096 char limit protection
             if len(payload) > 4050:
                 for acc in STATE["accounts"].values():
-                    if len(acc["muted_users"]) > 50:
-                        acc["muted_users"] = acc["muted_users"][-50:]
+                    for k in ["target_mute", "target_lock", "target_reply_rot", "pin_chats"]:
+                        if len(acc.get(k, [])) > 40:
+                            acc[k] = acc[k][-40:]
                 compact_json = json.dumps(STATE, separators=(",", ":"), ensure_ascii=False)
                 payload = f"{BACKUP_TAG}\n```json\n{compact_json}\n```"
 
@@ -152,7 +212,7 @@ async def save_state():
 
 
 async def load_state():
-    """Render restart ya 15-min sleep ke baad Saved Messages se purani settings + sessions restore karta hai."""
+    """Render restart ya 15-min sleep ke baad Saved Messages se purani settings restore karta hai."""
     primary = CLIENTS.get("acc1")
     if not primary or not primary.is_connected():
         return
@@ -163,14 +223,15 @@ async def load_state():
                 raw = msg.text.split("```json\n", 1)[1].split("\n```", 1)[0]
                 loaded = json.loads(raw)
 
-                saved_sessions = loaded.get("sessions", {})
-                for k, v in saved_sessions.items():
+                for k, v in loaded.get("sessions", {}).items():
                     cleaned = clean_session_str(v)
                     if cleaned:
                         STATE["sessions"][k] = cleaned
 
-                saved_accounts = loaded.get("accounts", {})
-                for slot, cfg in saved_accounts.items():
+                if "enabled" in loaded:
+                    STATE["enabled"].update(loaded["enabled"])
+
+                for slot, cfg in loaded.get("accounts", {}).items():
                     base = ensure_acc_state(slot)
                     base.update(cfg)
 
@@ -181,11 +242,110 @@ async def load_state():
 
 
 # =====================================================================
-# 3. SAFE NON-INTERACTIVE CLIENT CONNECTOR (NO EOFError CRASH)
+# 3. HELPER FUNCTIONS (REMOTE CHAT RESOLVER, USER RESOLVER, NC LOOP)
+# =====================================================================
+
+async def resolve_target_chat(client: TelegramClient, event, arg_str: str = ""):
+    """
+    Kisi bhi chat se command chalane ka feature:
+    Agar arg_str mein @username ya -100123456 diya hai toh us chat ka ID aur clean text return karega,
+    warna current chat_id return karega.
+    """
+    arg_str = (arg_str or "").strip()
+    if not arg_str:
+        return event.chat_id, ""
+
+    tokens = arg_str.split()
+    last_tok = tokens[-1]
+    if last_tok.startswith("@") or re.match(r"^-?\d{5,}$", last_tok):
+        try:
+            ent = await client.get_entity(int(last_tok) if last_tok.lstrip("-").isdigit() else last_tok)
+            cid = types.utils.get_peer_id(ent)
+            remaining = " ".join(tokens[:-1]).strip()
+            return cid, remaining
+        except Exception:
+            if last_tok.lstrip("-").isdigit():
+                return int(last_tok), " ".join(tokens[:-1]).strip()
+
+    return event.chat_id, arg_str
+
+
+async def resolve_target_user(client: TelegramClient, event, arg_str: str = ""):
+    """Reply se ya @username / numeric user ID se target user ID nikalta hai."""
+    if event.is_reply:
+        rep = await event.get_reply_message()
+        if rep and rep.sender_id:
+            return str(rep.sender_id)
+    arg_str = (arg_str or "").strip()
+    if arg_str:
+        tok = arg_str.split()[0]
+        try:
+            ent = await client.get_entity(int(tok) if tok.lstrip("-").isdigit() else tok)
+            return str(ent.id)
+        except Exception:
+            if tok.lstrip("-").isdigit():
+                return tok
+    return None
+
+
+def next_rotating_reply(slot: str, scope_key: str, templates: list, sender) -> str:
+    idx_key = f"{slot}_{scope_key}"
+    idx = ROTATION_IDX.get(idx_key, 0) % len(templates)
+    ROTATION_IDX[idx_key] = idx + 1
+    msg = templates[idx]
+    name = "User"
+    if sender:
+        first = getattr(sender, "first_name", "") or getattr(sender, "title", "") or "User"
+        username = getattr(sender, "username", None)
+        name = f"@{username}" if username else first
+    return msg.replace("@ProfileName", name)
+
+
+async def set_chat_title_safe(client: TelegramClient, chat_id: int, title: str):
+    try:
+        await client(functions.channels.EditTitleRequest(channel=chat_id, title=title))
+    except Exception:
+        try:
+            await client(functions.messages.EditChatTitleRequest(chat_id=abs(chat_id), title=title))
+        except Exception:
+            pass
+
+
+def start_nc_loop(client: TelegramClient, slot: str, chat_id: int, titles: list):
+    task_key = f"{slot}_{chat_id}"
+    if task_key in NC_TASKS and not NC_TASKS[task_key].done():
+        NC_TASKS[task_key].cancel()
+
+    async def _worker():
+        i = 0
+        while True:
+            try:
+                title = titles[i % len(titles)]
+                await set_chat_title_safe(client, chat_id, title)
+                i += 1
+                await asyncio.sleep(3.5)
+            except FloodWaitError as fw:
+                await asyncio.sleep(fw.seconds + 1)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(5)
+
+    NC_TASKS[task_key] = asyncio.create_task(_worker())
+
+
+def stop_nc_loop(slot: str, chat_id: int):
+    task_key = f"{slot}_{chat_id}"
+    if task_key in NC_TASKS and not NC_TASKS[task_key].done():
+        NC_TASKS[task_key].cancel()
+    NC_TASKS.pop(task_key, None)
+
+
+# =====================================================================
+# 4. SAFE NON-INTERACTIVE CLIENT CONNECTOR
 # =====================================================================
 
 async def connect_client_safe(slot: str, session_str: str):
-    """Bina terminal input maange safely session connect aur verify karta hai."""
     cleaned = clean_session_str(session_str)
     if not cleaned:
         return None
@@ -194,7 +354,7 @@ async def connect_client_safe(slot: str, session_str: str):
         StringSession(cleaned),
         API_ID,
         API_HASH,
-        entity_cache_limit=50,
+        entity_cache_limit=40,
         flood_sleep_threshold=30,
         connection_retries=5,
         retry_delay=2
@@ -202,20 +362,33 @@ async def connect_client_safe(slot: str, session_str: str):
     await client.connect()
     if not await client.is_user_authorized():
         await client.disconnect()
-        print(f"⚠️ {slot}: Session unauthorized/expired (skipped without crashing).", flush=True)
+        print(f"⚠️ {slot}: Session unauthorized/expired.", flush=True)
         return None
 
+    me = await client.get_me()
+    if me:
+        OWN_USER_IDS.add(me.id)
     return client
 
 
 # =====================================================================
-# 4. HANDLERS REGISTRATION (PER-ACCOUNT ISOLATED)
+# 5. ALL COMMAND HANDLERS (COMMAND LIST 1 + COMMAND LIST 2 MERGED)
 # =====================================================================
 
 def register_handlers(client: TelegramClient, slot: str):
-    ensure_acc_state(slot)
+    cfg = ensure_acc_state(slot)
 
-    # ---------------- PRIMARY ACCOUNT ONLY: LIVE SESSION REPLACE ----------------
+    # Restore active NC loops for this account on boot
+    for cid_str, titles in list(cfg.get("nc_active", {}).items()):
+        if titles:
+            try:
+                start_nc_loop(client, slot, int(cid_str), titles)
+            except Exception:
+                pass
+
+    # =================================================================
+    # PRIMARY ACCOUNT ONLY (ACC1): 5-ACCOUNT CONTROLLER & *set_session
+    # =================================================================
     if slot == "acc1":
         @client.on(events.NewMessage(outgoing=True, pattern=r"^\*set_session\s+(?:acc)?([1-5])\s+(.+)$"))
         async def cmd_set_session(event):
@@ -231,7 +404,6 @@ def register_handlers(client: TelegramClient, slot: str):
                     return
 
                 me = await test_client.get_me()
-
                 old_client = CLIENTS.get(target_slot)
                 if old_client:
                     try:
@@ -242,9 +414,9 @@ def register_handlers(client: TelegramClient, slot: str):
                     gc.collect()
 
                 CLIENTS[target_slot] = test_client
-                register_handlers(test_client, target_slot)
-
                 STATE["sessions"][target_slot] = new_sess
+                STATE["enabled"][target_slot] = True
+                register_handlers(test_client, target_slot)
                 await save_state()
 
                 await event.edit(
@@ -255,7 +427,86 @@ def register_handlers(client: TelegramClient, slot: str):
             except Exception as e:
                 await event.edit(f"❌ Error: `{str(e)}`")
 
-    # ---------------- BASIC & STATUS COMMANDS ----------------
+        @client.on(events.NewMessage(outgoing=True, pattern=r"^\*acc\s+([1-5])\s+(on|off)$"))
+        async def cmd_acc_toggle(event):
+            num = event.pattern_match.group(1)
+            mode = event.pattern_match.group(2).lower()
+            target_slot = f"acc{num}"
+
+            if mode == "off":
+                if target_slot == "acc1":
+                    return await event.edit("⚠️ Primary account (`acc1`) ko off nahi kiya ja sakta.")
+                STATE["enabled"][target_slot] = False
+                old_c = CLIENTS.pop(target_slot, None)
+                if old_c:
+                    try:
+                        await old_c.disconnect()
+                    except Exception:
+                        pass
+                gc.collect()
+                await save_state()
+                await event.edit(f"🔴 `{target_slot.upper()}` turned **OFF** (RAM freed).")
+            else:
+                STATE["enabled"][target_slot] = True
+                if target_slot in CLIENTS and CLIENTS[target_slot].is_connected():
+                    await save_state()
+                    return await event.edit(f"🟢 `{target_slot.upper()}` pehle se **ON** hai.")
+                await event.edit(f"⏳ `{target_slot.upper()}` start ho raha hai...")
+                c = await connect_client_safe(target_slot, STATE["sessions"].get(target_slot, ""))
+                if c:
+                    CLIENTS[target_slot] = c
+                    register_handlers(c, target_slot)
+                    await save_state()
+                    await event.edit(f"🟢 `{target_slot.upper()}` turned **ON**.")
+                else:
+                    await event.edit(f"❌ `{target_slot.upper()}` connect nahi ho paya (session check karein).")
+
+        @client.on(events.NewMessage(outgoing=True, pattern=r"^\*acc\s+all\s+(on|off)$"))
+        async def cmd_acc_all(event):
+            mode = event.pattern_match.group(1).lower()
+            if mode == "off":
+                for s in ["acc2", "acc3", "acc4", "acc5"]:
+                    STATE["enabled"][s] = False
+                    old_c = CLIENTS.pop(s, None)
+                    if old_c:
+                        try:
+                            await old_c.disconnect()
+                        except Exception:
+                            pass
+                gc.collect()
+                await save_state()
+                await event.edit("🔴 Saare secondary accounts (`acc2-acc5`) **OFF** kar diye gaye.")
+            else:
+                await event.edit("⏳ Anti-freeze stagger ke saath saare accounts ON ho rahe hain...")
+                started = []
+                for s in ["acc1", "acc2", "acc3", "acc4", "acc5"]:
+                    STATE["enabled"][s] = True
+                    if s in CLIENTS and CLIENTS[s].is_connected():
+                        started.append(s)
+                        continue
+                    c = await connect_client_safe(s, STATE["sessions"].get(s, ""))
+                    if c:
+                        CLIENTS[s] = c
+                        register_handlers(c, s)
+                        started.append(s)
+                    await asyncio.sleep(1.5)  # Anti-freeze stagger
+                await save_state()
+                await event.edit(f"🟢 Active Accounts: `{', '.join(started).upper()}`")
+
+        @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(acc\s+status|accs)$"))
+        async def cmd_acc_status(event):
+            lines = ["📱 **5-ACCOUNT CONTROLLER STATUS**"]
+            for s in ["acc1", "acc2", "acc3", "acc4", "acc5"]:
+                c = CLIENTS.get(s)
+                is_up = bool(c and c.is_connected())
+                en = STATE["enabled"].get(s, True)
+                status_icon = "🟢 ON" if is_up else ("🟡 Enabled (Disconnected)" if en else "🔴 OFF")
+                lines.append(f"• **{s.upper()}**: {status_icon}")
+            await event.edit("\n".join(lines))
+
+    # =================================================================
+    # STATUS, ALIVE, SAVE & UNIFIED HELP LIST
+    # =================================================================
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(alive|ping)$"))
     async def cmd_alive(event):
         uptime = int(time.time() - START_TIME)
@@ -269,178 +520,614 @@ def register_handlers(client: TelegramClient, slot: str):
             f"💾 Auto-Save: `Enabled`"
         )
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*help$"))
-    async def cmd_help(event):
-        help_text = (
-            f"**Commands ({slot.upper()})**\n"
-            "• `*set_session acc2 <string>` — Primary se kisi bhi slot ka session badlein & save karein\n"
-            "• `*muteall` / `*unmuteall` — Sabke messages auto-delete karein (apne chhodkar)\n"
-            "• `*mute` / `*unmute` (reply) — Specific user mute karein\n"
-            "• `*target <text>` (reply) / `*stop target` — Auto-reply target lagayein\n"
-            "• `*target react <emoji>` (reply ya chat) / `*stop target react` — Auto-react\n"
-            "• `*react all <emoji>` / `*stop all react` — Chat/Channel mein sab par react\n"
-            "• `*gc <name>` / `*stop gc` — Group name lock karein\n"
-            "• `*spam <count> <text>` / `*stop spam` — Spam chalayein/rokein\n"
-            "• `*alive` / `*save` — Status aur manual backup"
-        )
-        await event.edit(help_text)
-
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\*save$"))
     async def cmd_manual_save(event):
         await save_state()
         await event.edit("💾 Saari settings aur sessions Saved Messages mein backup ho gayi!")
 
-    # ---------------- MUTEALL & INDIVIDUAL MUTE ----------------
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*muteall$"))
-    async def cmd_muteall(event):
-        cfg = ensure_acc_state(slot)
-        cfg["muteall"] = True
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*status$"))
+    async def cmd_status(event):
+        c = ensure_acc_state(slot)
+        await event.edit(
+            f"📊 **REAL-TIME DASHBOARD [{slot.upper()}]**\n"
+            f"• Pin All: `{c['pin_all']}` | Pin Chats: `{len(c['pin_chats'])}`\n"
+            f"• PinDel All: `{c['pindel_all']}` | PinDel Chats: `{len(c['pindel_chats'])}`\n"
+            f"• Active NC Loops: `{len(c['nc_active'])}` | GC Locks: `{len(c['gc_lock'])}`\n"
+            f"• Target Reply: `{len(c['target_reply_rot']) + len(c['targets_custom'])}` | Target Mute: `{len(c['target_mute'])}` | Target Lock: `{len(c['target_lock'])}`\n"
+            f"• Group ReplyAll: `{len(c['replyall_chats'])}` | MuteGC: `{len(c['mutegc_chats'])}` | LockAll: `{len(c['lockall_chats'])}`\n"
+            f"• DM Reply: `{len(c['dm_reply_chats'])}` | DM Mute: `{len(c['dm_mute_chats'])}` | Global MuteAll: `{c['muteall']}`\n"
+            f"• React Targets: `{len(c['react_targets'])}` | React All: `{c['react_all'] or 'OFF'}`"
+        )
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*help$"))
+    async def cmd_help(event):
+        await event.edit(
+            "📋 **USERBOT ALL COMMANDS (LIST 1 + LIST 2)**\n"
+            "• **Accounts:** `*acc <1-5> on/off`, `*acc status`/`*accs`, `*acc all on/off`, `*set_session acc2 <str>`\n"
+            "• **Pinning:** `*pin`/`*stop pin`, `*pinall`/`*stop pinall`, `*pin except`/`*stop pin except`, `*pindel`/`*pindelall`\n"
+            "• **NC & GC:** `*nc`, `*nc n1|n2|n3|n4|n5`, `*nc setup`, `*stopnc`, `*gc <name>`/`*stop gc`, `*delname`/`*stop delname`\n"
+            "• **Target NC:** `*target nc reply/mute/lock <@user>`, `*target delname <@user>`\n"
+            "• **Targets:** `*target reply <@user>`, `*target <text>` (reply), `*target mute`, `*target lock`, `*target react <emoji>`\n"
+            "• **Groups:** `*replyall`/`*stop replyall`, `*gcmsgs`, `*setgc <1-5> <msg>`, `*mutegc`, `*lockall`\n"
+            "• **DMs:** `*reply`/`*stop reply`, `*dmmsgs`, `*setdm <1-5> <msg>`, `*mute`, `*muteall`/`*unmuteall`, `*lock`\n"
+            "• **Extra:** `*react all <emoji>`, `*spam <count> <text>`, `*stopall`, `*status`, `*alive`, `*save`"
+        )
+
+    # =================================================================
+    # MESSAGE PINNING & PIN SERVICE DELETE (SUPPORTS REMOTE CHATS)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*pinall$"))
+    async def cmd_pinall(event):
+        ensure_acc_state(slot)["pin_all"] = True
         await save_state()
-        await event.edit(f"🔇 **MuteAll ON** (`{slot}`)")
+        await event.edit(f"📌 **Global PinAll ON** (`{slot}`)")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*unmuteall$"))
-    async def cmd_unmuteall(event):
-        cfg = ensure_acc_state(slot)
-        cfg["muteall"] = False
-        cfg["muted_users"].clear()
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(stop\s+pinall|unpinall)$"))
+    async def cmd_stop_pinall(event):
+        ensure_acc_state(slot)["pin_all"] = False
         await save_state()
-        await event.edit(f"🔊 **MuteAll OFF** (`{slot}`)")
+        await event.edit(f"📌 **Global PinAll OFF** (`{slot}`)")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*mute$"))
-    async def cmd_mute_user(event):
-        if not event.is_reply:
-            return await event.edit("❌ Kisi user ke message par reply karke `*mute` likhein.")
-        reply = await event.get_reply_message()
-        if not reply or not reply.sender_id:
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*pin\s+except(?:\s+(.+))?$"))
+    async def cmd_pin_except(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["pin_except"]:
+            c["pin_except"].append(str(cid))
+        await save_state()
+        await event.edit(f"📌 Chat `{cid}` exempted from PinAll (`{slot}`).")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+pin\s+except(?:\s+(.+))?$"))
+    async def cmd_stop_pin_except(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["pin_except"]:
+            c["pin_except"].remove(str(cid))
+        await save_state()
+        await event.edit(f"📌 Chat `{cid}` removed from PinAll exceptions (`{slot}`).")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*pin(?:\s+on|\s+(.+))?$"))
+    async def cmd_pin_on(event):
+        arg = (event.pattern_match.group(1) or "").strip()
+        if arg.lower() in ["except", "all"]:
             return
-        cfg = ensure_acc_state(slot)
-        if reply.sender_id not in cfg["muted_users"]:
-            cfg["muted_users"].append(reply.sender_id)
+        c = ensure_acc_state(slot)
+        if not arg:
+            cid = str(event.chat_id)
+            if cid not in c["pin_chats"]:
+                c["pin_chats"].append(cid)
             await save_state()
-        await event.edit(f"🔇 User `{reply.sender_id}` muted on `{slot}`.")
+            return await event.edit(f"📌 Auto-pin **ON** in this chat (`{slot}`).")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*unmute$"))
-    async def cmd_unmute_user(event):
-        if not event.is_reply:
-            return await event.edit("❌ Kisi user ke message par reply karke `*unmute` likhein.")
-        reply = await event.get_reply_message()
-        if not reply or not reply.sender_id:
+        added = []
+        for tok in arg.split():
+            cid, _ = await resolve_target_chat(client, event, tok)
+            if str(cid) not in c["pin_chats"]:
+                c["pin_chats"].append(str(cid))
+            added.append(str(cid))
+        await save_state()
+        await event.edit(f"📌 Auto-pin **ON** for: `{', '.join(added)}` (`{slot}`).")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+pin|unpin|pin\s+off)(?:\s+(.+))?$"))
+    async def cmd_pin_off(event):
+        arg = (event.pattern_match.group(1) or "").strip()
+        if arg.lower().startswith("except"):
             return
-        cfg = ensure_acc_state(slot)
-        if reply.sender_id in cfg["muted_users"]:
-            cfg["muted_users"].remove(reply.sender_id)
+        c = ensure_acc_state(slot)
+        if not arg:
+            cid = str(event.chat_id)
+            if cid in c["pin_chats"]:
+                c["pin_chats"].remove(cid)
             await save_state()
-        await event.edit(f"🔊 User `{reply.sender_id}` unmuted on `{slot}`.")
+            return await event.edit(f"📌 Auto-pin **OFF** in this chat (`{slot}`).")
 
-    # ---------------- TARGET AUTO-REPLY ----------------
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+(?!react\b)(.+)$"))
-    async def cmd_target_reply(event):
+        for tok in arg.split():
+            cid, _ = await resolve_target_chat(client, event, tok)
+            if str(cid) in c["pin_chats"]:
+                c["pin_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"📌 Auto-pin **OFF** for specified chats (`{slot}`).")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*pindelall$"))
+    async def cmd_pindelall(event):
+        ensure_acc_state(slot)["pindel_all"] = True
+        await save_state()
+        await event.edit(f"🧹 **Global Pin Service Delete ON** (`{slot}`)")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+pindelall$"))
+    async def cmd_stop_pindelall(event):
+        ensure_acc_state(slot)["pindel_all"] = False
+        await save_state()
+        await event.edit(f"🧹 **Global Pin Service Delete OFF** (`{slot}`)")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*pindel(?:\s+on|\s+(.+))?$"))
+    async def cmd_pindel_on(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["pindel_chats"]:
+            c["pindel_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🧹 Pin notification delete **ON** for `{cid}` (`{slot}`).")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+pindel|pindel\s+off)(?:\s+(.+))?$"))
+    async def cmd_pindel_off(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["pindel_chats"]:
+            c["pindel_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🧹 Pin notification delete **OFF** for `{cid}` (`{slot}`).")
+
+    # =================================================================
+    # CONTINUOUS TITLE CHANGER (NC) + SETUP WIZARD + GC LOCK + DELNAME
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*nc\s+setup(?:\s+(.+))?$"))
+    async def cmd_nc_setup(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        NC_WIZARD[f"{slot}_{cid}"] = {"step": 1, "titles": [], "target_cid": cid}
+        await event.edit(f"🧙‍♂️ **NC Setup Wizard (`{cid}`)**\nSend **Title 1 of 5** in this chat:")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*nc(?:\s+(.+))?$"))
+    async def cmd_nc_start(event):
+        raw_arg = (event.pattern_match.group(1) or "").strip()
+        if raw_arg.lower().startswith("setup"):
+            return
+        cid, clean_arg = await resolve_target_chat(client, event, raw_arg)
+        c = ensure_acc_state(slot)
+
+        if clean_arg:
+            sep = "|" if "|" in clean_arg else ","
+            titles = [t.strip() for t in clean_arg.split(sep) if t.strip()][:5]
+            if titles:
+                c["nc_titles"] = titles
+        else:
+            titles = c.get("nc_titles") or list(DEFAULT_NC_TITLES)
+
+        c["nc_active"][str(cid)] = titles
+        start_nc_loop(client, slot, cid, titles)
+        await save_state()
+        await event.edit(f"🔄 **NC Loop Started** on `{cid}` (`{len(titles)}` titles) [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stopnc|stop\s+nc|unnc)(?:\s+(.+))?$"))
+    async def cmd_nc_stop(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        c["nc_active"].pop(str(cid), None)
+        stop_nc_loop(slot, cid)
+        await save_state()
+        await event.edit(f"🛑 **NC Loop Stopped** on `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*gc\s+(.+)$"))
+    async def cmd_gc_lock(event):
+        cid, title = await resolve_target_chat(client, event, event.pattern_match.group(1))
+        if not title:
+            return
+        c = ensure_acc_state(slot)
+        c["gc_lock"][str(cid)] = title
+        await set_chat_title_safe(client, cid, title)
+        await save_state()
+        await event.edit(f"🔒 GC name locked to `{title}` on `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+gc(?:\s+(.+))?$"))
+    async def cmd_stop_gc(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        ensure_acc_state(slot)["gc_lock"].pop(str(cid), None)
+        await save_state()
+        await event.edit(f"🔓 GC lock removed on `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*delname(?:\s+(.+))?$"))
+    async def cmd_delname(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["delname_chats"]:
+            c["delname_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🧹 Auto-delete group name change messages **ON** for `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+delname(?:\s+(.+))?$"))
+    async def cmd_stop_delname(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["delname_chats"]:
+            c["delname_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🧹 Auto-delete group name change messages **OFF** for `{cid}` [{slot}].")
+
+    # =================================================================
+    # TARGET NC ALERTS, LOCK, DELNAME & TARGET MESSAGES (MULTI-USER)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+nc\s+(reply|mute|lock)(?:\s+(.+))?$"))
+    async def cmd_target_nc(event):
+        mode = event.pattern_match.group(1).lower()
+        uid = await resolve_target_user(client, event, event.pattern_match.group(2) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        key = f"target_nc_{mode}"
+        if uid not in c[key]:
+            c[key].append(uid)
+        await save_state()
+        await event.edit(f"🎯 Target NC **{mode.upper()}** set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+nc\s+(reply|mute|lock)(?:\s+(.+))?$"))
+    async def cmd_stop_target_nc(event):
+        mode = event.pattern_match.group(1).lower()
+        uid = await resolve_target_user(client, event, event.pattern_match.group(2) or "")
+        c = ensure_acc_state(slot)
+        key = f"target_nc_{mode}"
+        if uid and uid in c[key]:
+            c[key].remove(uid)
+        elif not uid:
+            c[key].clear()
+        await save_state()
+        await event.edit(f"🛑 Target NC **{mode.upper()}** stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+delname(?:\s+(.+))?$"))
+    async def cmd_target_delname(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        if uid not in c["target_delname"]:
+            c["target_delname"].append(uid)
+        await save_state()
+        await event.edit(f"🎯 Target delname set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+delname(?:\s+(.+))?$"))
+    async def cmd_stop_target_delname(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_delname"]:
+            c["target_delname"].remove(uid)
+        elif not uid:
+            c["target_delname"].clear()
+        await save_state()
+        await event.edit(f"🛑 Target delname stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+reply(?:\s+(.+))?$"))
+    async def cmd_target_reply_rot(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        if uid not in c["target_reply_rot"]:
+            c["target_reply_rot"].append(uid)
+        await save_state()
+        await event.edit(f"🎯 Target 5-slot rotating reply set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+reply(?:\s+(.+))?$"))
+    async def cmd_stop_target_reply_rot(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_reply_rot"]:
+            c["target_reply_rot"].remove(uid)
+        elif not uid:
+            c["target_reply_rot"].clear()
+        await save_state()
+        await event.edit(f"🛑 Target rotating reply stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+mute(?:\s+(.+))?$"))
+    async def cmd_target_mute(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        if uid not in c["target_mute"]:
+            c["target_mute"].append(uid)
+        await save_state()
+        await event.edit(f"🔇 Target mute set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+mute(?:\s+(.+))?$"))
+    async def cmd_stop_target_mute(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_mute"]:
+            c["target_mute"].remove(uid)
+        elif not uid:
+            c["target_mute"].clear()
+        await save_state()
+        await event.edit(f"🔊 Target mute stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+lock(?:\s+(.+))?$"))
+    async def cmd_target_lock(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        if uid not in c["target_lock"]:
+            c["target_lock"].append(uid)
+        await save_state()
+        await event.edit(f"🔒 Target lockdown set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+lock(?:\s+(.+))?$"))
+    async def cmd_stop_target_lock(event):
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_lock"]:
+            c["target_lock"].remove(uid)
+        elif not uid:
+            c["target_lock"].clear()
+        await save_state()
+        await event.edit(f"🔓 Target lockdown stopped [{slot}].")
+
+    # Command List 2: *target <custom_text> (reply) & *stop target
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+(?!(?:nc|delname|reply|mute|lock|react)\b)(.+)$"))
+    async def cmd_target_custom_text(event):
         if not event.is_reply:
             return await event.edit("❌ User ke message par reply karke `*target <reply_text>` likhein.")
         reply_text = event.pattern_match.group(1).strip()
-        reply = await event.get_reply_message()
-        if not reply or not reply.sender_id:
+        rep = await event.get_reply_message()
+        if not rep or not rep.sender_id:
             return
-        cfg = ensure_acc_state(slot)
-        cfg["targets"][str(reply.sender_id)] = reply_text
+        c = ensure_acc_state(slot)
+        c["targets_custom"][str(rep.sender_id)] = reply_text
         await save_state()
-        await event.edit(f"🎯 Target auto-reply set for `{reply.sender_id}` on `{slot}`.")
+        await event.edit(f"🎯 Custom auto-reply set for `{rep.sender_id}` [{slot}].")
 
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target$"))
-    async def cmd_stop_target(event):
-        cfg = ensure_acc_state(slot)
+    async def cmd_stop_target_custom(event):
+        c = ensure_acc_state(slot)
         if event.is_reply:
-            reply = await event.get_reply_message()
-            uid = str(reply.sender_id) if reply else ""
-            cfg["targets"].pop(uid, None)
+            rep = await event.get_reply_message()
+            uid = str(rep.sender_id) if rep else ""
+            c["targets_custom"].pop(uid, None)
+            if uid in c["target_reply_rot"]:
+                c["target_reply_rot"].remove(uid)
             await save_state()
-            return await event.edit(f"🛑 Target removed for `{uid}` on `{slot}`.")
-        cfg["targets"].clear()
+            return await event.edit(f"🛑 Target removed for `{uid}` [{slot}].")
+        c["targets_custom"].clear()
+        c["target_reply_rot"].clear()
         await save_state()
-        await event.edit(f"🛑 All targets cleared on `{slot}`.")
+        await event.edit(f"🛑 All targets cleared [{slot}].")
 
-    # ---------------- AUTO-REACT (TARGET & ALL, INCLUDING UNJOINED CHANNELS) ----------------
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+react\s+(\S+)$"))
+    # =================================================================
+    # AUTO-REACT (COMMAND LIST 2 — WORKS FROM ANY CHAT / UNJOINED CHANNELS)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+react\s+(\S+)(?:\s+(.+))?$"))
     async def cmd_target_react(event):
         emoji = event.pattern_match.group(1).strip()
-        cfg = ensure_acc_state(slot)
+        remote_arg = (event.pattern_match.group(2) or "").strip()
+        c = ensure_acc_state(slot)
+
         if event.is_reply:
-            reply = await event.get_reply_message()
-            key = str(reply.sender_id or event.chat_id)
+            rep = await event.get_reply_message()
+            key = str(rep.sender_id or event.chat_id)
+        elif remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            key = str(cid)
         else:
             key = str(event.chat_id)
-        cfg["react_targets"][key] = emoji
-        await save_state()
-        await event.edit(f"⚡ Auto-react `{emoji}` set on `{key}` (`{slot}`).")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+react$"))
+        c["react_targets"][key] = emoji
+        await save_state()
+        await event.edit(f"⚡ Auto-react `{emoji}` set on `{key}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+react(?:\s+(.+))?$"))
     async def cmd_stop_target_react(event):
-        cfg = ensure_acc_state(slot)
+        remote_arg = (event.pattern_match.group(1) or "").strip()
+        c = ensure_acc_state(slot)
         if event.is_reply:
-            reply = await event.get_reply_message()
-            key = str(reply.sender_id or event.chat_id)
-            cfg["react_targets"].pop(key, None)
+            rep = await event.get_reply_message()
+            key = str(rep.sender_id or event.chat_id)
+            c["react_targets"].pop(key, None)
+        elif remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            c["react_targets"].pop(str(cid), None)
         else:
-            cfg["react_targets"].pop(str(event.chat_id), None)
+            c["react_targets"].pop(str(event.chat_id), None)
         await save_state()
-        await event.edit(f"🛑 Target react stopped on `{slot}`.")
+        await event.edit(f"🛑 Target react stopped [{slot}].")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*react\s+all\s+(\S+)$"))
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*react\s+all\s+(\S+)(?:\s+(.+))?$"))
     async def cmd_react_all(event):
         emoji = event.pattern_match.group(1).strip()
-        cfg = ensure_acc_state(slot)
-        cfg["react_all"] = emoji
-        await save_state()
-        await event.edit(f"🔥 React-All `{emoji}` ON (`{slot}`).")
+        remote_arg = (event.pattern_match.group(2) or "").strip()
+        c = ensure_acc_state(slot)
+        if remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            c["react_all_chats"][str(cid)] = emoji
+            await save_state()
+            return await event.edit(f"🔥 React-All `{emoji}` ON for `{cid}` [{slot}].")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+all\s+react$"))
+        c["react_all"] = emoji
+        await save_state()
+        await event.edit(f"🔥 Global React-All `{emoji}` ON [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+all\s+react(?:\s+(.+))?$"))
     async def cmd_stop_react_all(event):
-        cfg = ensure_acc_state(slot)
-        cfg["react_all"] = ""
+        remote_arg = (event.pattern_match.group(1) or "").strip()
+        c = ensure_acc_state(slot)
+        if remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            c["react_all_chats"].pop(str(cid), None)
+            await save_state()
+            return await event.edit(f"🛑 React-All OFF for `{cid}` [{slot}].")
+
+        c["react_all"] = ""
+        c["react_all_chats"].clear()
         await save_state()
-        await event.edit(f"🛑 React-All OFF (`{slot}`).")
+        await event.edit(f"🛑 Global React-All OFF [{slot}].")
 
-    # ---------------- GC NAME LOCK ----------------
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*gc\s+(.+)$"))
-    async def cmd_gc_lock(event):
-        title = event.pattern_match.group(1).strip()
-        cid = str(event.chat_id)
-        cfg = ensure_acc_state(slot)
-        cfg["gc_lock"][cid] = title
-        try:
-            await client(functions.channels.EditTitleRequest(channel=event.chat_id, title=title))
-        except Exception:
-            try:
-                await client(functions.messages.EditChatTitleRequest(chat_id=abs(event.chat_id), title=title))
-            except Exception:
-                pass
+    # =================================================================
+    # GROUP COMMANDS (5 ROTATING REPLIES + @ProfileName + MUTEGC + LOCKALL)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*replyall(?:\s+(.+))?$"))
+    async def cmd_replyall(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["replyall_chats"]:
+            c["replyall_chats"].append(str(cid))
         await save_state()
-        await event.edit(f"🔒 GC name locked to `{title}` (`{slot}`).")
+        await event.edit(f"👥 Group 5-slot rotating `*replyall` **ON** in `{cid}` [{slot}].")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+gc$"))
-    async def cmd_stop_gc(event):
-        cid = str(event.chat_id)
-        cfg = ensure_acc_state(slot)
-        cfg["gc_lock"].pop(cid, None)
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+replyall|unreplyall)(?:\s+(.+))?$"))
+    async def cmd_stop_replyall(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["replyall_chats"]:
+            c["replyall_chats"].remove(str(cid))
         await save_state()
-        await event.edit(f"🔓 GC lock removed (`{slot}`).")
+        await event.edit(f"👥 Group `*replyall` **OFF** in `{cid}` [{slot}].")
 
-    @client.on(events.ChatAction())
-    async def on_gc_change(event):
-        if not event.new_title:
-            return
-        cfg = ensure_acc_state(slot)
-        locked_title = cfg["gc_lock"].get(str(event.chat_id))
-        if locked_title and event.new_title != locked_title:
-            try:
-                await client(functions.channels.EditTitleRequest(channel=event.chat_id, title=locked_title))
-            except Exception:
-                try:
-                    await client(functions.messages.EditChatTitleRequest(chat_id=abs(event.chat_id), title=locked_title))
-                except Exception:
-                    pass
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*gcmsgs$"))
+    async def cmd_gcmsgs(event):
+        msgs = ensure_acc_state(slot)["gc_msgs"]
+        lines = [f"👥 **Group Auto-Replies [{slot.upper()}]:**"]
+        for i, m in enumerate(msgs, 1):
+            lines.append(f"`{i}.` {m}")
+        await event.edit("\n".join(lines))
 
-    # ---------------- SPAM & STOP SPAM ----------------
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*setgc\s+([1-5])\s+(.+)$"))
+    async def cmd_setgc(event):
+        idx = int(event.pattern_match.group(1)) - 1
+        text = event.pattern_match.group(2).strip()
+        ensure_acc_state(slot)["gc_msgs"][idx] = text
+        await save_state()
+        await event.edit(f"✅ Group slot `{idx + 1}` updated [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*mutegc(?:\s+(.+))?$"))
+    async def cmd_mutegc(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["mutegc_chats"]:
+            c["mutegc_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔇 `*mutegc` **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+mutegc|unmutegc)(?:\s+(.+))?$"))
+    async def cmd_stop_mutegc(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["mutegc_chats"]:
+            c["mutegc_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔊 `*mutegc` **OFF** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*lockall(?:\s+(.+))?$"))
+    async def cmd_lockall(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["lockall_chats"]:
+            c["lockall_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔒 Full Group Lockdown (`*lockall`) **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+lockall|unlockall)(?:\s+(.+))?$"))
+    async def cmd_stop_lockall(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["lockall_chats"]:
+            c["lockall_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔓 `*lockall` **OFF** in `{cid}` [{slot}].")
+
+    # =================================================================
+    # DM COMMANDS (5 ROTATING REPLIES + @ProfileName + MUTE + LOCK)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*reply(?:\s+(.+))?$"))
+    async def cmd_dm_reply(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["dm_reply_chats"]:
+            c["dm_reply_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"💬 DM 5-slot rotating `*reply` **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+reply|unreply)(?:\s+(.+))?$"))
+    async def cmd_stop_dm_reply(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["dm_reply_chats"]:
+            c["dm_reply_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"💬 DM `*reply` **OFF** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*dmmsgs$"))
+    async def cmd_dmmsgs(event):
+        msgs = ensure_acc_state(slot)["dm_msgs"]
+        lines = [f"💬 **DM Auto-Replies [{slot.upper()}]:**"]
+        for i, m in enumerate(msgs, 1):
+            lines.append(f"`{i}.` {m}")
+        await event.edit("\n".join(lines))
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*setdm\s+([1-5])\s+(.+)$"))
+    async def cmd_setdm(event):
+        idx = int(event.pattern_match.group(1)) - 1
+        text = event.pattern_match.group(2).strip()
+        ensure_acc_state(slot)["dm_msgs"][idx] = text
+        await save_state()
+        await event.edit(f"✅ DM slot `{idx + 1}` updated [{slot}].")
+
+    # Unified *mute / *unmute (Reply = specific user mute; No Reply = DM/Chat mute)
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*mute(?:\s+(.+))?$"))
+    async def cmd_mute(event):
+        c = ensure_acc_state(slot)
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            if rep and rep.sender_id:
+                uid = str(rep.sender_id)
+                if uid not in c["target_mute"]:
+                    c["target_mute"].append(uid)
+                await save_state()
+                return await event.edit(f"🔇 User `{uid}` muted [{slot}].")
+
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        if str(cid) not in c["dm_mute_chats"]:
+            c["dm_mute_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔇 Chat/DM `{cid}` muted [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+mute|unmute)(?:\s+(.+))?$"))
+    async def cmd_unmute(event):
+        c = ensure_acc_state(slot)
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            if rep and rep.sender_id:
+                uid = str(rep.sender_id)
+                if uid in c["target_mute"]:
+                    c["target_mute"].remove(uid)
+                await save_state()
+                return await event.edit(f"🔊 User `{uid}` unmuted [{slot}].")
+
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        if str(cid) in c["dm_mute_chats"]:
+            c["dm_mute_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔊 Chat/DM `{cid}` unmuted [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*muteall$"))
+    async def cmd_muteall(event):
+        ensure_acc_state(slot)["muteall"] = True
+        await save_state()
+        await event.edit(f"🔇 **Global MuteAll ON** (Apne messages safe rahenge) [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+muteall|unmuteall)$"))
+    async def cmd_unmuteall(event):
+        ensure_acc_state(slot)["muteall"] = False
+        await save_state()
+        await event.edit(f"🔊 **Global MuteAll OFF** [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*lock(?:\s+(.+))?$"))
+    async def cmd_dm_lock(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["dm_lock_chats"]:
+            c["dm_lock_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔒 DM `{cid}` locked [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+lock|unlock)(?:\s+(.+))?$"))
+    async def cmd_stop_dm_lock(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["dm_lock_chats"]:
+            c["dm_lock_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔓 DM `{cid}` unlocked [{slot}].")
+
+    # =================================================================
+    # SPAM & EMERGENCY *STOPALL
+    # =================================================================
     @client.on(events.NewMessage(outgoing=True, pattern=r"^\*spam\s+(\d+)\s+(.+)$"))
     async def cmd_spam(event):
         count = min(int(event.pattern_match.group(1)), 200)
@@ -475,39 +1162,183 @@ def register_handlers(client: TelegramClient, slot: str):
             SPAM_TASKS[task_key].cancel()
         await event.edit("🛑 Spam stopped.")
 
-    # ---------------- INCOMING MESSAGE PROCESSOR ----------------
-    @client.on(events.NewMessage(incoming=True))
-    async def on_incoming(event):
-        cfg = ensure_acc_state(slot)
-        sender_id = event.sender_id
-        chat_id = event.chat_id
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stopall|stop\s+all)(?:\s+(.+))?$"))
+    async def cmd_emergency_stopall(event):
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        cid_s = str(cid)
+        c = ensure_acc_state(slot)
 
-        # 1. MuteAll / Muted User Delete
-        if cfg["muteall"] or (sender_id and sender_id in cfg["muted_users"]):
+        stop_nc_loop(slot, cid)
+        c["nc_active"].pop(cid_s, None)
+        c["gc_lock"].pop(cid_s, None)
+        for lst_key in ["pin_chats", "pindel_chats", "delname_chats", "replyall_chats",
+                        "mutegc_chats", "lockall_chats", "dm_reply_chats", "dm_mute_chats", "dm_lock_chats"]:
+            if cid_s in c[lst_key]:
+                c[lst_key].remove(cid_s)
+        c["react_all_chats"].pop(cid_s, None)
+        c["react_targets"].pop(cid_s, None)
+
+        task_key = f"{slot}_{cid}"
+        if task_key in SPAM_TASKS and not SPAM_TASKS[task_key].done():
+            SPAM_TASKS[task_key].cancel()
+
+        await save_state()
+        await event.edit(f"🛑 **EMERGENCY STOPALL EXECUTED** on `{cid}` [{slot}].")
+
+    # =================================================================
+    # OUTGOING LISTENER (AUTO-PIN & NC INTERACTIVE WIZARD)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True))
+    async def on_outgoing(event):
+        text = (event.raw_text or "").strip()
+        cid_s = str(event.chat_id)
+
+        # 1. NC Interactive Setup Wizard capture
+        wiz_key = f"{slot}_{event.chat_id}"
+        if wiz_key in NC_WIZARD and not text.startswith("*"):
+            wiz = NC_WIZARD[wiz_key]
+            wiz["titles"].append(text)
+            if wiz["step"] < 5:
+                wiz["step"] += 1
+                await event.reply(f"✅ Saved! Now send **Title {wiz['step']} of 5**:")
+            else:
+                target_cid = wiz["target_cid"]
+                titles = wiz["titles"]
+                del NC_WIZARD[wiz_key]
+                c = ensure_acc_state(slot)
+                c["nc_titles"] = titles
+                c["nc_active"][str(target_cid)] = titles
+                start_nc_loop(client, slot, target_cid, titles)
+                await save_state()
+                await event.reply(f"🚀 **NC Setup Complete & Started** on `{target_cid}`!")
+            return
+
+        # 2. Auto-Pin Own Sent Messages (skip commands starting with *)
+        if text.startswith("*"):
+            return
+        c = ensure_acc_state(slot)
+        should_pin = (cid_s in c["pin_chats"]) or (c["pin_all"] and cid_s not in c["pin_except"])
+        if should_pin:
             try:
-                await event.delete()
-                return
+                await event.pin(notify=False)
             except Exception:
                 pass
 
-        # 2. Target Auto-Reply
-        if sender_id and str(sender_id) in cfg["targets"]:
+    # =================================================================
+    # CHAT ACTION LISTENER (PIN SERVICE DELETE, GC LOCK, DELNAME)
+    # =================================================================
+    @client.on(events.ChatAction())
+    async def on_chat_action(event):
+        c = ensure_acc_state(slot)
+        cid_s = str(event.chat_id)
+        actor_id = str(event.user_id) if event.user_id else ""
+
+        # 1. Pin service notification delete
+        if event.user_pinned or getattr(event.action_message, "action", None).__class__.__name__ == "MessageActionPinMessage":
+            if c["pindel_all"] or cid_s in c["pindel_chats"]:
+                try:
+                    await event.delete()
+                except Exception:
+                    pass
+
+        # 2. Group Title Change Lock & Delname
+        if event.new_title:
+            if cid_s in c["delname_chats"] or (actor_id and actor_id in c["target_delname"]):
+                try:
+                    await event.delete()
+                except Exception:
+                    pass
+
+            locked_title = c["gc_lock"].get(cid_s)
+            if locked_title and event.new_title != locked_title:
+                await set_chat_title_safe(client, event.chat_id, locked_title)
+
+    # =================================================================
+    # INCOMING MESSAGE PROCESSOR (ALL MUTES, LOCKS, REPLIES, REACTIONS)
+    # =================================================================
+    @client.on(events.NewMessage(incoming=True))
+    async def on_incoming(event):
+        c = ensure_acc_state(slot)
+        sender_id = event.sender_id
+        uid_s = str(sender_id) if sender_id else ""
+        cid_s = str(event.chat_id)
+        is_group = event.is_group or event.is_channel
+        is_private = event.is_private
+
+        # Apne 5 bot accounts ke messages ko kabhi delete/mute na karein
+        is_own_bot = sender_id in OWN_USER_IDS
+
+        # 1. Global MuteAll / Target Mute / Target Lock / Target NC Mute / Target NC Lock
+        if not is_own_bot:
+            if (
+                c["muteall"]
+                or (uid_s and uid_s in c["target_mute"])
+                or (uid_s and uid_s in c["target_lock"])
+                or (uid_s and uid_s in c["target_nc_mute"])
+                or (uid_s and uid_s in c["target_nc_lock"])
+                or (is_group and (cid_s in c["mutegc_chats"] or cid_s in c["lockall_chats"]))
+                or (is_private and (cid_s in c["dm_mute_chats"] or cid_s in c["dm_lock_chats"]))
+            ):
+                try:
+                    await event.delete()
+                    return
+                except Exception:
+                    pass
+
+        # 2. Target NC Reply Callout
+        if uid_s and uid_s in c["target_nc_reply"]:
             try:
-                await event.reply(cfg["targets"][str(sender_id)])
+                sender = await event.get_sender()
+                txt = next_rotating_reply(slot, f"nc_{uid_s}", c["nc_titles"], sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 3. Target Custom Text Reply (*target <text>) & Target 5-Slot Rotating Reply (*target reply)
+        if uid_s and uid_s in c["targets_custom"]:
+            try:
+                await event.reply(c["targets_custom"][uid_s])
             except FloodWaitError as fw:
                 await asyncio.sleep(fw.seconds)
             except Exception:
                 pass
+        elif uid_s and uid_s in c["target_reply_rot"]:
+            try:
+                sender = await event.get_sender()
+                pool = c["gc_msgs"] if is_group else c["dm_msgs"]
+                txt = next_rotating_reply(slot, f"trot_{uid_s}", pool, sender)
+                await event.reply(txt)
+            except Exception:
+                pass
 
-        # 3. Auto-React
+        # 4. Group *replyall (5-Slot Rotating with @ProfileName)
+        if is_group and cid_s in c["replyall_chats"] and not is_own_bot:
+            try:
+                sender = await event.get_sender()
+                txt = next_rotating_reply(slot, f"gc_{cid_s}", c["gc_msgs"], sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 5. DM *reply (5-Slot Rotating with @ProfileName)
+        if is_private and cid_s in c["dm_reply_chats"] and not is_own_bot:
+            try:
+                sender = await event.get_sender()
+                txt = next_rotating_reply(slot, f"dm_{cid_s}", c["dm_msgs"], sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 6. Auto-React (*target react, chat react, *react all)
         emoji = (
-            cfg["react_targets"].get(str(sender_id))
-            or cfg["react_targets"].get(str(chat_id))
-            or cfg["react_all"]
+            c["react_targets"].get(uid_s)
+            or c["react_targets"].get(cid_s)
+            or c["react_all_chats"].get(cid_s)
+            or c["react_all"]
         )
         if emoji:
             try:
-                peer = await event.get_input_chat() or chat_id
+                peer = await event.get_input_chat() or event.chat_id
                 await client(functions.messages.SendReactionRequest(
                     peer=peer,
                     msg_id=event.id,
@@ -518,21 +1349,23 @@ def register_handlers(client: TelegramClient, slot: str):
 
 
 # =====================================================================
-# 5. MEMORY CLEANUP LOOP (RENDER 512MB SAFE)
+# 6. MEMORY CLEANUP LOOP (RENDER 512MB SAFE)
 # =====================================================================
 
 async def ram_cleaner_loop():
-    """Har 5 minute mein unused Telethon entity caches aur Python GC clean karta hai."""
+    """Har 3 minute mein unused Telethon entity caches aur Python GC clean karta hai."""
     while True:
-        await asyncio.sleep(300)
+        await asyncio.sleep(180)
         for c in CLIENTS.values():
-            if c and hasattr(c, "_entity_cache") and len(c._entity_cache) > 100:
+            if c and hasattr(c, "_entity_cache") and len(c._entity_cache) > 80:
                 c._entity_cache.clear()
+        if len(ROTATION_IDX) > 200:
+            ROTATION_IDX.clear()
         gc.collect()
 
 
 # =====================================================================
-# 6. MAIN BOOTSTRAP
+# 7. MAIN BOOTSTRAP
 # =====================================================================
 
 async def main():
@@ -543,7 +1376,6 @@ async def main():
             c1 = await connect_client_safe("acc1", acc1_sess)
             if c1:
                 CLIENTS["acc1"] = c1
-                register_handlers(c1, "acc1")
                 print("✅ Primary account (acc1) connected!", flush=True)
 
                 # Step 2: Saved Messages se purani settings aur replaced sessions load karein
@@ -556,13 +1388,18 @@ async def main():
                     if new_c1:
                         await c1.disconnect()
                         CLIENTS["acc1"] = new_c1
-                        register_handlers(new_c1, "acc1")
+                        c1 = new_c1
                         print("✅ Primary account (acc1) restored from Saved Messages!", flush=True)
+
+                register_handlers(c1, "acc1")
         except Exception as e:
             print(f"❌ Primary account (acc1) error: {e}", flush=True)
 
-    # Step 3: Baaki 4 accounts (acc2 - acc5) safely start karein (ek fail ho toh baaki na rukein)
+    # Step 3: Baaki 4 accounts (acc2 - acc5) safely start karein (if enabled)
     for slot in ["acc2", "acc3", "acc4", "acc5"]:
+        if not STATE["enabled"].get(slot, True):
+            print(f"⏸️ {slot} disabled in saved state, skipping.", flush=True)
+            continue
         sess = clean_session_str(STATE["sessions"].get(slot, ""))
         if not sess:
             continue
@@ -572,21 +1409,20 @@ async def main():
                 CLIENTS[slot] = client
                 register_handlers(client, slot)
                 print(f"✅ {slot} connected!", flush=True)
+            await asyncio.sleep(1.0)  # Anti-freeze stagger
         except Exception as e:
             print(f"❌ {slot} start failed: {e}", flush=True)
 
     # Step 4: RAM cleaner background task start karein
     asyncio.create_task(ram_cleaner_loop())
-    print("🚀 Boot complete! Waiting for commands...", flush=True)
+    print("🚀 Unified 5.py Userbot ready! All Command List 1 & 2 active.", flush=True)
 
     while True:
         await asyncio.sleep(60)
 
 
 if __name__ == "__main__":
-    # Render port check ko 1 second ke andar satisfy karne ke liye sabse pehle server bind karein
     start_web_server_thread()
-
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
