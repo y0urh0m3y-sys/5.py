@@ -927,4 +927,775 @@ def register_handlers(client: TelegramClient, slot: str):
         if not uid:
             return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
         c = ensure_acc_state(slot)
-        if uid not in c["target_reply_rot
+        if uid not in c["target_reply_rot"]:
+            c["target_reply_rot"].append(uid)
+        await save_state()
+        await event.edit(f"🎯 Target 5-slot rotating reply set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+reply(?:\s+(.+))?$"))
+    async def cmd_stop_target_reply_rot(event):
+        if not is_self_command(event):
+            return
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_reply_rot"]:
+            c["target_reply_rot"].remove(uid)
+        elif not uid:
+            c["target_reply_rot"].clear()
+        await save_state()
+        await event.edit(f"🛑 Target rotating reply stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+mute(?:\s+(.+))?$"))
+    async def cmd_target_mute(event):
+        if not is_self_command(event):
+            return
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        if uid not in c["target_mute"]:
+            c["target_mute"].append(uid)
+        if uid in c["unmuted_exceptions"]:
+            c["unmuted_exceptions"].remove(uid)
+        await save_state()
+        await event.edit(f"🔇 Target mute set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+mute(?:\s+(.+))?$"))
+    async def cmd_stop_target_mute(event):
+        if not is_self_command(event):
+            return
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_mute"]:
+            c["target_mute"].remove(uid)
+        elif not uid:
+            c["target_mute"].clear()
+        await save_state()
+        await event.edit(f"🔊 Target mute stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+lock(?:\s+(.+))?$"))
+    async def cmd_target_lock(event):
+        if not is_self_command(event):
+            return
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        if not uid:
+            return await event.edit("❌ Reply karein ya `<@user/ID>` dein.")
+        c = ensure_acc_state(slot)
+        if uid not in c["target_lock"]:
+            c["target_lock"].append(uid)
+        if uid in c["unmuted_exceptions"]:
+            c["unmuted_exceptions"].remove(uid)
+        await save_state()
+        await event.edit(f"🔒 Target lockdown set for `{uid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+lock(?:\s+(.+))?$"))
+    async def cmd_stop_target_lock(event):
+        if not is_self_command(event):
+            return
+        uid = await resolve_target_user(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if uid and uid in c["target_lock"]:
+            c["target_lock"].remove(uid)
+        elif not uid:
+            c["target_lock"].clear()
+        await save_state()
+        await event.edit(f"🔓 Target lockdown stopped [{slot}].")
+
+    # Command List 2: *target <custom_text> (reply) & *stop target
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+(?!(?:nc|delname|reply|mute|lock|react)\b)(.+)$"))
+    async def cmd_target_custom_text(event):
+        if not is_self_command(event):
+            return
+        if not event.is_reply:
+            return await event.edit("❌ User ke message par reply karke `*target <reply_text>` likhein.")
+        reply_text = event.pattern_match.group(1).strip()
+        rep = await event.get_reply_message()
+        if not rep or not rep.sender_id:
+            return
+        c = ensure_acc_state(slot)
+        c["targets_custom"][str(rep.sender_id)] = reply_text
+        await save_state()
+        await event.edit(f"🎯 Custom auto-reply set for `{rep.sender_id}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target$"))
+    async def cmd_stop_target_custom(event):
+        if not is_self_command(event):
+            return
+        c = ensure_acc_state(slot)
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            uid = str(rep.sender_id) if rep else ""
+            c["targets_custom"].pop(uid, None)
+            if uid in c["target_reply_rot"]:
+                c["target_reply_rot"].remove(uid)
+            await save_state()
+            return await event.edit(f"🛑 Target removed for `{uid}` [{slot}].")
+        c["targets_custom"].clear()
+        c["target_reply_rot"].clear()
+        await save_state()
+        await event.edit(f"🛑 All targets cleared [{slot}].")
+
+    # =================================================================
+    # AUTO-REACT (STRICTLY THIS SLOT — WORKS FROM ANY CHAT / UNJOINED)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*target\s+react\s+(\S+)(?:\s+(.+))?$"))
+    async def cmd_target_react(event):
+        if not is_self_command(event):
+            return
+        emoji = event.pattern_match.group(1).strip()
+        remote_arg = (event.pattern_match.group(2) or "").strip()
+        c = ensure_acc_state(slot)
+
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            key = str(rep.sender_id or event.chat_id)
+        elif remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            key = str(cid)
+        else:
+            key = str(event.chat_id)
+
+        c["react_targets"][key] = emoji
+        await save_state()
+        await event.edit(f"⚡ Auto-react `{emoji}` set on `{key}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+target\s+react(?:\s+(.+))?$"))
+    async def cmd_stop_target_react(event):
+        if not is_self_command(event):
+            return
+        remote_arg = (event.pattern_match.group(1) or "").strip()
+        c = ensure_acc_state(slot)
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            key = str(rep.sender_id or event.chat_id)
+            c["react_targets"].pop(key, None)
+        elif remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            c["react_targets"].pop(str(cid), None)
+        else:
+            c["react_targets"].pop(str(event.chat_id), None)
+        await save_state()
+        await event.edit(f"🛑 Target react stopped [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*react\s+all\s+(\S+)(?:\s+(.+))?$"))
+    async def cmd_react_all(event):
+        if not is_self_command(event):
+            return
+        emoji = event.pattern_match.group(1).strip()
+        remote_arg = (event.pattern_match.group(2) or "").strip()
+        c = ensure_acc_state(slot)
+        if remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            c["react_all_chats"][str(cid)] = emoji
+            await save_state()
+            return await event.edit(f"🔥 React-All `{emoji}` ON for `{cid}` [{slot}].")
+
+        c["react_all"] = emoji
+        await save_state()
+        await event.edit(f"🔥 Global React-All `{emoji}` ON [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+all\s+react(?:\s+(.+))?$"))
+    async def cmd_stop_react_all(event):
+        if not is_self_command(event):
+            return
+        remote_arg = (event.pattern_match.group(1) or "").strip()
+        c = ensure_acc_state(slot)
+        if remote_arg:
+            cid, _ = await resolve_target_chat(client, event, remote_arg)
+            c["react_all_chats"].pop(str(cid), None)
+            await save_state()
+            return await event.edit(f"🛑 React-All OFF for `{cid}` [{slot}].")
+
+        c["react_all"] = ""
+        c["react_all_chats"].clear()
+        await save_state()
+        await event.edit(f"🛑 Global React-All OFF [{slot}].")
+
+    # =================================================================
+    # GROUP COMMANDS (STRICTLY THIS SLOT)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*replyall(?:\s+(.+))?$"))
+    async def cmd_replyall(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["replyall_chats"]:
+            c["replyall_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"👥 Group 5-slot rotating `*replyall` **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+replyall|unreplyall)(?:\s+(.+))?$"))
+    async def cmd_stop_replyall(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["replyall_chats"]:
+            c["replyall_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"👥 Group `*replyall` **OFF** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*gcmsgs$"))
+    async def cmd_gcmsgs(event):
+        if not is_self_command(event):
+            return
+        msgs = ensure_acc_state(slot)["gc_msgs"]
+        lines = [f"👥 **Group Auto-Replies [{slot.upper()}]:**"]
+        for i, m in enumerate(msgs, 1):
+            lines.append(f"`{i}.` {m}")
+        await event.edit("\n".join(lines))
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*setgc\s+([1-5])\s+(.+)$"))
+    async def cmd_setgc(event):
+        if not is_self_command(event):
+            return
+        idx = int(event.pattern_match.group(1)) - 1
+        text = event.pattern_match.group(2).strip()
+        ensure_acc_state(slot)["gc_msgs"][idx] = text
+        await save_state()
+        await event.edit(f"✅ Group slot `{idx + 1}` updated [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*mutegc(?:\s+(.+))?$"))
+    async def cmd_mutegc(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["mutegc_chats"]:
+            c["mutegc_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔇 `*mutegc` **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+mutegc|unmutegc)(?:\s+(.+))?$"))
+    async def cmd_stop_mutegc(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["mutegc_chats"]:
+            c["mutegc_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔊 `*mutegc` **OFF** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*lockall(?:\s+(.+))?$"))
+    async def cmd_lockall(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["lockall_chats"]:
+            c["lockall_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔒 Full Group Lockdown (`*lockall`) **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+lockall|unlockall)(?:\s+(.+))?$"))
+    async def cmd_stop_lockall(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["lockall_chats"]:
+            c["lockall_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔓 `*lockall` **OFF** in `{cid}` [{slot}].")
+
+    # =================================================================
+    # DM COMMANDS & EXCEPTIONAL UNMUTE (STRICTLY THIS SLOT)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*reply(?:\s+(.+))?$"))
+    async def cmd_dm_reply(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["dm_reply_chats"]:
+            c["dm_reply_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"💬 DM 5-slot rotating `*reply` **ON** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+reply|unreply)(?:\s+(.+))?$"))
+    async def cmd_stop_dm_reply(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["dm_reply_chats"]:
+            c["dm_reply_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"💬 DM `*reply` **OFF** in `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*dmmsgs$"))
+    async def cmd_dmmsgs(event):
+        if not is_self_command(event):
+            return
+        msgs = ensure_acc_state(slot)["dm_msgs"]
+        lines = [f"💬 **DM Auto-Replies [{slot.upper()}]:**"]
+        for i, m in enumerate(msgs, 1):
+            lines.append(f"`{i}.` {m}")
+        await event.edit("\n".join(lines))
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*setdm\s+([1-5])\s+(.+)$"))
+    async def cmd_setdm(event):
+        if not is_self_command(event):
+            return
+        idx = int(event.pattern_match.group(1)) - 1
+        text = event.pattern_match.group(2).strip()
+        ensure_acc_state(slot)["dm_msgs"][idx] = text
+        await save_state()
+        await event.edit(f"✅ DM slot `{idx + 1}` updated [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*mute(?:\s+(.+))?$"))
+    async def cmd_mute(event):
+        if not is_self_command(event):
+            return
+        c = ensure_acc_state(slot)
+        arg = (event.pattern_match.group(1) or "").strip()
+
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            if rep and rep.sender_id:
+                uid = str(rep.sender_id)
+                if uid not in c["target_mute"]:
+                    c["target_mute"].append(uid)
+                if uid in c["unmuted_exceptions"]:
+                    c["unmuted_exceptions"].remove(uid)
+                await save_state()
+                return await event.edit(f"🔇 User `{uid}` muted [{slot}].")
+
+        if arg:
+            uid = await resolve_target_user(client, event, arg)
+            if uid and not uid.startswith("-"):
+                if uid not in c["target_mute"]:
+                    c["target_mute"].append(uid)
+                if uid in c["unmuted_exceptions"]:
+                    c["unmuted_exceptions"].remove(uid)
+                await save_state()
+                return await event.edit(f"🔇 User `{uid}` muted [{slot}].")
+
+        cid, _ = await resolve_target_chat(client, event, arg)
+        cid_s = str(cid)
+        if cid_s not in c["dm_mute_chats"]:
+            c["dm_mute_chats"].append(cid_s)
+        if cid_s in c["unmuted_exceptions"]:
+            c["unmuted_exceptions"].remove(cid_s)
+        await save_state()
+        await event.edit(f"🔇 Chat/DM `{cid}` muted [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+mute|unmute)(?:\s+(.+))?$"))
+    async def cmd_unmute(event):
+        if not is_self_command(event):
+            return
+        c = ensure_acc_state(slot)
+        arg = (event.pattern_match.group(1) or "").strip()
+
+        def _apply_exceptional_unmute(target_id_str: str):
+            for lst in ["target_mute", "target_lock", "target_nc_mute", "target_nc_lock", "dm_mute_chats", "dm_lock_chats"]:
+                if target_id_str in c[lst]:
+                    c[lst].remove(target_id_str)
+            if target_id_str not in c["unmuted_exceptions"]:
+                c["unmuted_exceptions"].append(target_id_str)
+
+        if event.is_reply:
+            rep = await event.get_reply_message()
+            if rep and rep.sender_id:
+                uid = str(rep.sender_id)
+                _apply_exceptional_unmute(uid)
+                await save_state()
+                return await event.edit(f"🔊 **Exceptional Unmute ON** for user `{uid}` [{slot}].")
+
+        if arg:
+            uid = await resolve_target_user(client, event, arg)
+            if uid:
+                _apply_exceptional_unmute(uid)
+                await save_state()
+                return await event.edit(f"🔊 **Exceptional Unmute ON** for `{uid}` [{slot}].")
+
+        cid_s = str(event.chat_id)
+        _apply_exceptional_unmute(cid_s)
+        await save_state()
+        await event.edit(f"🔊 **Exceptional Unmute ON** for this DM/Chat (`{cid_s}`) [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*muteall$"))
+    async def cmd_muteall(event):
+        if not is_self_command(event):
+            return
+        ensure_acc_state(slot)["muteall"] = True
+        await save_state()
+        await event.edit(f"🔇 **Global MuteAll ON** [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+muteall|unmuteall)$"))
+    async def cmd_unmuteall(event):
+        if not is_self_command(event):
+            return
+        c = ensure_acc_state(slot)
+        c["muteall"] = False
+        c["unmuted_exceptions"].clear()
+        await save_state()
+        await event.edit(f"🔊 **Global MuteAll OFF** [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*lock(?:\s+(.+))?$"))
+    async def cmd_dm_lock(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) not in c["dm_lock_chats"]:
+            c["dm_lock_chats"].append(str(cid))
+        await save_state()
+        await event.edit(f"🔒 DM `{cid}` locked [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stop\s+lock|unlock)(?:\s+(.+))?$"))
+    async def cmd_stop_dm_lock(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        c = ensure_acc_state(slot)
+        if str(cid) in c["dm_lock_chats"]:
+            c["dm_lock_chats"].remove(str(cid))
+        await save_state()
+        await event.edit(f"🔓 DM `{cid}` unlocked [{slot}].")
+
+    # =================================================================
+    # SPAM & EMERGENCY *STOPALL (STRICTLY THIS SLOT)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*spam\s+(\d+)\s+(.+)$"))
+    async def cmd_spam(event):
+        if not is_self_command(event):
+            return
+        count = min(int(event.pattern_match.group(1)), 200)
+        cid, text = await resolve_target_chat(client, event, event.pattern_match.group(2))
+        if not text:
+            return
+        try:
+            await event.delete()
+        except Exception:
+            pass
+
+        task_key = f"{slot}_{cid}"
+        if task_key in SPAM_TASKS and not SPAM_TASKS[task_key].done():
+            SPAM_TASKS[task_key].cancel()
+
+        async def _spam_worker():
+            for _ in range(count):
+                try:
+                    await client.send_message(cid, text)
+                    await asyncio.sleep(0.6)
+                except FloodWaitError as fw:
+                    await asyncio.sleep(fw.seconds + 1)
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    break
+
+        SPAM_TASKS[task_key] = asyncio.create_task(_spam_worker())
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*stop\s+spam(?:\s+(.+))?$"))
+    async def cmd_stop_spam(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        task_key = f"{slot}_{cid}"
+        if task_key in SPAM_TASKS and not SPAM_TASKS[task_key].done():
+            SPAM_TASKS[task_key].cancel()
+        await event.edit(f"🛑 Spam stopped on `{cid}` [{slot}].")
+
+    @client.on(events.NewMessage(outgoing=True, pattern=r"^\*(?:stopall|stop\s+all)(?:\s+(.+))?$"))
+    async def cmd_emergency_stopall(event):
+        if not is_self_command(event):
+            return
+        cid, _ = await resolve_target_chat(client, event, event.pattern_match.group(1) or "")
+        cid_s = str(cid)
+        c = ensure_acc_state(slot)
+
+        stop_nc_loop(slot, cid)
+        c["nc_active"].pop(cid_s, None)
+        c["gc_lock"].pop(cid_s, None)
+        for lst_key in ["pin_chats", "pindel_chats", "delname_chats", "replyall_chats",
+                        "mutegc_chats", "lockall_chats", "dm_reply_chats", "dm_mute_chats", "dm_lock_chats"]:
+            if cid_s in c[lst_key]:
+                c[lst_key].remove(cid_s)
+        c["react_all_chats"].pop(cid_s, None)
+        c["react_targets"].pop(cid_s, None)
+
+        task_key = f"{slot}_{cid}"
+        if task_key in SPAM_TASKS and not SPAM_TASKS[task_key].done():
+            SPAM_TASKS[task_key].cancel()
+
+        await save_state()
+        await event.edit(f"🛑 **EMERGENCY STOPALL EXECUTED** on `{cid}` [{slot}].")
+
+    # =================================================================
+    # OUTGOING LISTENER (CUSTOM COMMANDS + AUTO-PIN + NC WIZARD)
+    # =================================================================
+    @client.on(events.NewMessage(outgoing=True))
+    async def on_outgoing(event):
+        if not is_self_command(event):
+            return
+        text = (event.raw_text or "").strip()
+        cid_s = str(event.chat_id)
+        c = ensure_acc_state(slot)
+
+        # 1. NC Interactive Setup Wizard capture
+        wiz_key = f"{slot}_{event.chat_id}"
+        if wiz_key in NC_WIZARD and not text.startswith("*"):
+            wiz = NC_WIZARD[wiz_key]
+            wiz["titles"].append(text)
+            if wiz["step"] < 5:
+                wiz["step"] += 1
+                await event.reply(f"✅ Saved! Now send **Title {wiz['step']} of 5** [{slot}]:")
+            else:
+                target_cid = wiz["target_cid"]
+                titles = wiz["titles"]
+                del NC_WIZARD[wiz_key]
+                c["nc_titles"] = titles
+                c["nc_active"][str(target_cid)] = titles
+                start_nc_loop(client, slot, target_cid, titles)
+                await save_state()
+                await event.reply(f"🚀 **NC Setup Complete & Started** on `{target_cid}` [{slot}]!")
+            return
+
+        # 2. Live Custom Commands Execution (*addcmd triggers for this slot)
+        if text:
+            parts = text.split(maxsplit=1)
+            trig = parts[0].lower()
+            if trig in c["custom_cmds"]:
+                remote_arg = parts[1].strip() if len(parts) > 1 else ""
+                target_cid, _ = await resolve_target_chat(client, event, remote_arg)
+                reply_payload = c["custom_cmds"][trig]
+                if target_cid != event.chat_id:
+                    await client.send_message(target_cid, reply_payload)
+                    await event.edit(f"✅ Sent `{trig}` to `{target_cid}` [{slot}].")
+                else:
+                    await event.edit(reply_payload)
+                return
+
+        # 3. Auto-Pin Own Sent Messages
+        if text.startswith("*"):
+            return
+        should_pin = (cid_s in c["pin_chats"]) or (c["pin_all"] and cid_s not in c["pin_except"])
+        if should_pin:
+            try:
+                await event.pin(notify=False)
+            except Exception:
+                pass
+
+    # =================================================================
+    # CHAT ACTION LISTENER (STRICTLY THIS SLOT'S RULES ONLY)
+    # =================================================================
+    @client.on(events.ChatAction())
+    async def on_chat_action(event):
+        c = ensure_acc_state(slot)
+        cid_s = str(event.chat_id)
+        actor_id = str(event.user_id) if event.user_id else ""
+
+        if event.user_pinned or getattr(event.action_message, "action", None).__class__.__name__ == "MessageActionPinMessage":
+            if c["pindel_all"] or cid_s in c["pindel_chats"]:
+                try:
+                    await event.delete()
+                except Exception:
+                    pass
+
+        if event.new_title:
+            if cid_s in c["delname_chats"] or (actor_id and actor_id in c["target_delname"]):
+                try:
+                    await event.delete()
+                except Exception:
+                    pass
+
+            locked_title = c["gc_lock"].get(cid_s)
+            if locked_title and event.new_title != locked_title:
+                await set_chat_title_safe(client, event.chat_id, locked_title)
+
+    # =================================================================
+    # INCOMING MESSAGE PROCESSOR (STRICTLY THIS SLOT'S STATE ONLY)
+    # =================================================================
+    @client.on(events.NewMessage(incoming=True))
+    async def on_incoming(event):
+        if event.out:
+            return
+        sender_id = event.sender_id
+        if my_uid and sender_id == my_uid:
+            return
+
+        c = ensure_acc_state(slot)
+        uid_s = str(sender_id) if sender_id else ""
+        cid_s = str(event.chat_id)
+        is_group = event.is_group or event.is_channel
+        is_private = event.is_private
+
+        is_own_bot = sender_id in OWN_USER_IDS
+        is_exceptional_unmuted = (uid_s in c["unmuted_exceptions"]) or (cid_s in c["unmuted_exceptions"])
+
+        # 1. Mute Rules (Checked ONLY against THIS slot's state)
+        if not is_own_bot and not is_exceptional_unmuted:
+            if (
+                c["muteall"]
+                or (uid_s and uid_s in c["target_mute"])
+                or (uid_s and uid_s in c["target_lock"])
+                or (uid_s and uid_s in c["target_nc_mute"])
+                or (uid_s and uid_s in c["target_nc_lock"])
+                or (is_group and (cid_s in c["mutegc_chats"] or cid_s in c["lockall_chats"]))
+                or (is_private and (cid_s in c["dm_mute_chats"] or cid_s in c["dm_lock_chats"]))
+            ):
+                try:
+                    await event.delete()
+                    return
+                except Exception:
+                    pass
+
+        # 2. Target NC Reply Callout
+        if uid_s and uid_s in c["target_nc_reply"]:
+            try:
+                sender = await event.get_sender()
+                txt = next_rotating_reply(slot, f"nc_{uid_s}", c["nc_titles"], sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 3. Target Custom Text Reply & Target 5-Slot Rotating Reply
+        if uid_s and uid_s in c["targets_custom"]:
+            try:
+                await event.reply(c["targets_custom"][uid_s])
+            except FloodWaitError as fw:
+                await asyncio.sleep(fw.seconds)
+            except Exception:
+                pass
+        elif uid_s and uid_s in c["target_reply_rot"]:
+            try:
+                sender = await event.get_sender()
+                pool = c["gc_msgs"] if is_group else c["dm_msgs"]
+                txt = next_rotating_reply(slot, f"trot_{uid_s}", pool, sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 4. Group *replyall
+        if is_group and cid_s in c["replyall_chats"] and not is_own_bot:
+            try:
+                sender = await event.get_sender()
+                txt = next_rotating_reply(slot, f"gc_{cid_s}", c["gc_msgs"], sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 5. DM *reply
+        if is_private and cid_s in c["dm_reply_chats"] and not is_own_bot:
+            try:
+                sender = await event.get_sender()
+                txt = next_rotating_reply(slot, f"dm_{cid_s}", c["dm_msgs"], sender)
+                await event.reply(txt)
+            except Exception:
+                pass
+
+        # 6. Auto-React (Supports unjoined channels & groups)
+        emoji = (
+            c["react_targets"].get(uid_s)
+            or c["react_targets"].get(cid_s)
+            or c["react_all_chats"].get(cid_s)
+            or c["react_all"]
+        )
+        if emoji:
+            try:
+                peer = event.input_chat if event.input_chat else event.chat_id
+                await client(functions.messages.SendReactionRequest(
+                    peer=peer,
+                    msg_id=event.id,
+                    reaction=[types.ReactionEmoji(emoticon=emoji)]
+                ))
+            except Exception:
+                pass
+
+
+# =====================================================================
+# 6. MEMORY CLEANUP LOOP (RENDER 512MB SAFE)
+# =====================================================================
+
+async def ram_cleaner_loop():
+    while True:
+        await asyncio.sleep(180)
+        for c in CLIENTS.values():
+            if c and hasattr(c, "_entity_cache") and len(c._entity_cache) > 80:
+                c._entity_cache.clear()
+        if len(ROTATION_IDX) > 200:
+            ROTATION_IDX.clear()
+        gc.collect()
+
+
+# =====================================================================
+# 7. MAIN BOOTSTRAP (UNBREAKABLE — NEVER EXITS EARLY)
+# =====================================================================
+
+async def boot_accounts():
+    """Background mein non-blocking tarike se saare accounts connect karta hai."""
+    await asyncio.sleep(1.5)
+
+    acc1_sess = clean_session_str(STATE["sessions"].get("acc1", ""))
+    if acc1_sess:
+        try:
+            c1 = await connect_client_safe("acc1", acc1_sess)
+            if c1:
+                CLIENTS["acc1"] = c1
+                print("✅ Primary account (acc1) connected!", flush=True)
+
+                await load_state()
+
+                restored_acc1 = clean_session_str(STATE["sessions"].get("acc1", ""))
+                if restored_acc1 and restored_acc1 != acc1_sess:
+                    new_c1 = await connect_client_safe("acc1", restored_acc1)
+                    if new_c1:
+                        await c1.disconnect()
+                        CLIENTS["acc1"] = new_c1
+                        c1 = new_c1
+                        print("✅ Primary account (acc1) restored from Saved Messages!", flush=True)
+
+                register_handlers(c1, "acc1")
+        except BaseException as e:
+            print(f"❌ Primary account (acc1) error: {e}", flush=True)
+
+    for slot in ["acc2", "acc3", "acc4", "acc5"]:
+        if not STATE["enabled"].get(slot, True):
+            print(f"⏸️ {slot} disabled in saved state, skipping.", flush=True)
+            continue
+        sess = clean_session_str(STATE["sessions"].get(slot, ""))
+        if not sess:
+            continue
+        try:
+            client = await connect_client_safe(slot, sess)
+            if client:
+                CLIENTS[slot] = client
+                register_handlers(client, slot)
+                print(f"✅ {slot} connected!", flush=True)
+            await asyncio.sleep(1.2)
+        except BaseException as e:
+            print(f"❌ {slot} start failed: {e}", flush=True)
+
+    print("🚀 Unified 5.py Userbot ready! All commands & auto-persistence active.", flush=True)
+
+
+async def main():
+    asyncio.create_task(boot_accounts())
+    asyncio.create_task(ram_cleaner_loop())
+
+    # Infinite keep-alive loop: script kabhi exit nahi hogi
+    while True:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            await asyncio.sleep(5)
+        except BaseException:
+            await asyncio.sleep(5)
+
+
+if __name__ == "__main__":
+    start_web_server_thread()
+    while True:
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(main())
+        except KeyboardInterrupt:
+            break
+        except BaseException as err:
+            print(f"⚠️ Loop recovered from error: {err}", flush=True)
+            time.sleep(3)
