@@ -32,9 +32,9 @@ DEFAULT_ACCOUNTS = [
     {
         "id": 1,
         "name": "First Account",
-        "api_id": 33248589,
-        "api_hash": "cb94a9acfa11e9aaf1195610f4144e65",
-        "phone": "+916209065785",
+        "api_id": 32657834,
+        "api_hash": "33f16ce47db11ca3a9a9d54e5f9f4f9c",
+        "phone": "+916296599646",
         "session": "1BVtsOLwBu7MlAul6aus_Dqc-NYeZYb5HzuH4U3tv9BLx7niAQUkiEA4FegpUXFkVyJvWHIChOHyDNhyXnBgqUIHhNXUOH1Q8dhUNBZ3B1eUXCg4AJUG0JwYLC0u0r_zDDbeth-vC3AdTdsincSJKSv9PMvYlTgoAyLlCFfSkhUxZ0Ng6tgmdz0hRhfVBDMrJAOn7rzeC6hTwIiVQNMMI10uYk-6fzqDdpLqAbWRlyFd7fYIZhquSTbXsDN0AFHOVSF3mv0Hh8qDw1be4-Y6Wh4e7d0ZemA9I2P1u4Hq8uAM5yUsKL6Tkj3U8Yfg7aki1Rm-5z-eN3KgIyTjkjaxeFl6GlVZIdAU="
     },
     {
@@ -48,25 +48,25 @@ DEFAULT_ACCOUNTS = [
     {
         "id": 3,
         "name": "Third Account",
-        "api_id": 33272640,
-        "api_hash": "bb1df63726fabb470b0e3f7262511a9b",
-        "phone": "+916306499318",
+        "api_id": 37839576,
+        "api_hash": "b46191fae5afa280f86197eb18fe3a18",
+        "phone": "+918310384715",
         "session": "1BVtsOJcBu17g7yxmN3Pgny33Jwdc1dLAoQOeU_lziXEU6jBGIwlSwVph6_lPmOXPTi-9K3qA6HaSiIeiekW0zQ37zUPAGl9hI1yTTZ0mnyv0npZTaygrOunNtBZ7XgXFunqVbJfbepABApnJMdSg4J7loF33A9ZPQMbCohaBjC30ewWHDd01mA7SpdhD69Jcir3NP8mDMU89TJ_MaOQ2rTWnX7b9d5IwSivIa_zMopujOY6bAPUIJAvIi3hkJJY-yHLfEtj97OWq6dh23uZGVSOKBmeiJjJ6bWAYN9kHGs4RDIY3OuA-gjyHsSrWHlyBm6EvffP5uuqfbjHtQiEFOtaCVwWBXg0="
     },
     {
         "id": 4,
         "name": "Fourth Account",
-        "api_id": 39538277,
-        "api_hash": "17aa161a9eaafef73a0e7e5aa9a665b5",
-        "phone": "+919870857249",
+        "api_id": 37417907,
+        "api_hash": "d8dc35f1ad9e872a9d502145b26a9f18",
+        "phone": "+919866377797",
         "session": "1BVtsOHABu1fba1ngqBUltmcvczZBg2eq9DAVjWEGh9i2bS_U6JfoF9zifptnjSn8nRSK_RlTST-GTX0gBEm0BTQLWWLf3JqslbDcGlLzsZowZiWaL0zwE5AshqgUNFIxN56FlAQDd0TY29Zzd4LnranOjC7TM0HObLwG7yiMXy4iTRsrYQNHJS1sYw-4yh3_ytc8pMC7pzCu-v8pxDCJZbec2hgwjE82NbN_YSeAORa3PBCPMz_km4a663Ka47j89Qw8IWtbg_vTxsGQnfFPPGdk48v3hwMg-lG6nbFs5a8gStL3LDF346NIOT8h23fTYbM8IzV2qFEKmhsE68FKo5fCtLai-X4="
     },
     {
         "id": 5,
         "name": "Fifth Account",
-        "api_id": 34874968,
-        "api_hash": "ef6de5c8b022888bcb58b690aab26eea",
-        "phone": "+18459083686",
+        "api_id": 33889697,
+        "api_hash": "9dd5f71e95bc27b24af405ebf10e2ae6",
+        "phone": "+918409670444",
         "session": "1AZWarzQBuwboQHEImyNT4oHajE00iteyOOzwFbjQp7Q1MjrO_eNZQWVZTtazEq4XKA6NqtthiFDBrsbwNAXRK0UnO_6cpUEiFhvjQF4ozme9D33B82nwJyAKs1KpU6ZaABDieJLsvX31_rXgmxGBIyG-XzoikSIjniWNW7Fv_0_Y9SOu0aN9xL_K3C2VDAO-0tXVM_qdwS7irl1VqEsR0SD_Gq7O4C7m1A3YAbHobcnasCKqaA5nnLTp-E1xTEHODJDjRObD8hT0lw_U5SjEVDg5APAn2oWH4GyRqhrS45Fgzr_MBsWBkYGZAMYaqXIxrncrSUPaFlu0eSG4T6scbvo-Ouuucx4="
     }
 ]
@@ -130,11 +130,15 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     stream=sys.stdout
 )
+# Silence noisy Telethon disconnect logs
+logging.getLogger("telethon.network.mtprotosender").setLevel(logging.WARNING)
+logging.getLogger("telethon.client.telegrambaseclient").setLevel(logging.WARNING)
 
 # --- MULTI-ACCOUNT STATE & TELETHON CLIENT POOL ---
 ACCOUNT_STATES = {1: True, 2: True, 3: True, 4: True, 5: True}
 CLIENTS = {}
 CLIENT_RUN_TASKS = {}
+RECONNECT_LOCKS = {}
 MY_IDS = {}
 USER_INFOS = {}
 LAST_HEARTBEAT = {}
@@ -248,22 +252,25 @@ async def verify_all_sockets(force_catchup=False):
     for aid in (1, 2, 3, 4, 5):
         if not ACCOUNT_STATES.get(aid, False):
             continue
-        cl = CLIENTS.get(aid)
-        if not cl:
-            await start_account(aid)
+
+        lock = RECONNECT_LOCKS.setdefault(aid, asyncio.Lock())
+        if lock.locked():
             continue
+
+        cl = CLIENTS.get(aid)
+        if not cl or not cl.is_connected():
+            await start_account(aid, force_fresh=True)
+            continue
+
         try:
-            await asyncio.wait_for(cl(functions.updates.GetStateRequest()), timeout=8.0)
+            await asyncio.wait_for(cl(functions.updates.GetStateRequest()), timeout=10.0)
             LAST_HEARTBEAT[aid] = time.time()
             if force_catchup:
-                await asyncio.wait_for(cl.catch_up(), timeout=8.0)
+                await asyncio.wait_for(cl.catch_up(), timeout=10.0)
         except Exception as exc:
-            logging.warning(f"🚨 Zombie socket on Account {aid} ({exc}), reconnecting...")
-            try:
-                await asyncio.wait_for(cl.disconnect(), timeout=3.0)
-            except Exception:
-                pass
-            await start_account(aid)
+            err_txt = str(exc) or type(exc).__name__
+            logging.warning(f"🚨 Zombie socket on Account {aid} ({err_txt}), rebuilding fresh client...")
+            await start_account(aid, force_fresh=True)
 
 
 async def start_render_health_server():
@@ -291,7 +298,7 @@ async def start_render_health_server():
                 "timestamp": int(time.time()),
                 "render_port": port
             }
-            body = json.dumps(body_dict).encode("utf-8")
+            body = json.dumps(body_dict, indent=2).encode("utf-8")
             response = (
                 b"HTTP/1.1 200 OK\r\n"
                 b"Content-Type: application/json; charset=utf-8\r\n"
@@ -887,7 +894,7 @@ def stop_nc_task(acc_id, cid):
 
 
 # =====================================================================
-# 5-ACCOUNT ON/OFF MANAGEMENT ENGINE (WITH MTPROTO RUNNER)
+# 5-ACCOUNT ON/OFF MANAGEMENT ENGINE (FRESH CLIENT REBUILD ON DROP)
 # =====================================================================
 def keep_client_alive(acc_id, cl):
     old_t = CLIENT_RUN_TASKS.get(acc_id)
@@ -895,110 +902,137 @@ def keep_client_alive(acc_id, cl):
         old_t.cancel()
 
     async def _runner():
-        while ACCOUNT_STATES.get(acc_id, False) and CLIENTS.get(acc_id) is cl:
-            try:
-                if not cl.is_connected():
-                    await cl.connect()
-                await cl.catch_up()
-                await cl.run_until_disconnected()
-            except asyncio.CancelledError:
-                break
-            except Exception:
-                await asyncio.sleep(3)
+        try:
+            await cl.catch_up()
+            await cl.run_until_disconnected()
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            pass
+
+        # Jab socket disconnect ho jaye toh fresh rebuild trigger karein
+        if ACCOUNT_STATES.get(acc_id, False) and CLIENTS.get(acc_id) is cl:
+            await asyncio.sleep(3)
+            await start_account(acc_id, force_fresh=True)
 
     CLIENT_RUN_TASKS[acc_id] = asyncio.create_task(_runner())
 
 
-async def start_account(acc_id):
+async def start_account(acc_id, force_fresh=False):
     conf = ACCOUNTS_BY_ID.get(acc_id)
     if not conf:
         return False, f"Account {acc_id} does not exist"
 
-    cl = CLIENTS.get(acc_id)
-    if cl and cl.is_connected():
-        return True, "Already connected"
+    lock = RECONNECT_LOCKS.setdefault(acc_id, asyncio.Lock())
+    async with lock:
+        old_cl = CLIENTS.get(acc_id)
+        if old_cl and old_cl.is_connected() and not force_fresh:
+            return True, "Already connected"
 
-    raw_session = clean_session_str(conf["session"])
-    api_id = conf["api_id"]
-    api_hash = conf["api_hash"]
-    phone = conf["phone"]
+        # Purane dead/zombie client ko safely destroy karein taaki stale state na rahe
+        if old_cl is not None:
+            old_t = CLIENT_RUN_TASKS.pop(acc_id, None)
+            if old_t and not old_t.done():
+                old_t.cancel()
+            CLIENTS.pop(acc_id, None)
+            ENTITY_CACHE.clear()
+            try:
+                if old_cl.is_connected():
+                    await asyncio.wait_for(old_cl.disconnect(), timeout=3.0)
+            except Exception:
+                pass
+            del old_cl
+            gc.collect()
 
-    is_string_session = isinstance(raw_session, str) and len(raw_session) > 50 and not raw_session.endswith(".session")
-    session_instance = StringSession(raw_session) if is_string_session else raw_session
+        raw_session = clean_session_str(conf["session"])
+        api_id = conf["api_id"]
+        api_hash = conf["api_hash"]
+        phone = conf["phone"]
 
-    if not cl:
+        is_string_session = isinstance(raw_session, str) and len(raw_session) > 50 and not raw_session.endswith(".session")
+        session_instance = StringSession(raw_session) if is_string_session else raw_session
+
+        # Fresh client banayein (auto_reconnect=False taaki hamara lock-protected manager handle kare)
         cl = TelegramClient(
             session_instance,
             api_id,
             api_hash,
             entity_cache_limit=45,
             flood_sleep_threshold=30,
-            connection_retries=-1,
+            connection_retries=5,
             retry_delay=2,
-            auto_reconnect=True
+            auto_reconnect=False
         )
-        CLIENTS[acc_id] = cl
         register_handlers(cl, acc_id)
 
-    try:
-        await cl.connect()
-    except Exception as exc:
-        return False, f"Connection failed: {exc}"
+        try:
+            await asyncio.wait_for(cl.connect(), timeout=15.0)
+        except Exception as exc:
+            err_msg = str(exc) or type(exc).__name__
+            return False, f"Connection failed: {err_msg}"
 
-    if not await cl.is_user_authorized():
-        if not sys.stdin.isatty():
-            err_msg = f"Account {acc_id} ({phone}) is not authorized in headless Render. Use *set_session {acc_id} <string>."
-            logging.warning(f"⚠️ {err_msg}")
-            return False, err_msg
-        else:
+        if not await cl.is_user_authorized():
             try:
-                await cl.start(phone=phone)
-            except (EOFError, KeyboardInterrupt):
-                return False, "Interactive login cancelled/EOF"
-            except Exception as exc:
-                return False, f"Auth error: {exc}"
-
-    me = await cl.get_me()
-    MY_IDS[acc_id] = me.id
-    LAST_HEARTBEAT[acc_id] = time.time()
-    USER_INFOS[acc_id] = {
-        "id": me.id,
-        "name": me.first_name,
-        "username": me.username or "No Username",
-        "phone": phone
-    }
-
-    keep_client_alive(acc_id, cl)
-
-    for cid_str, titles in list(get_acc_data(acc_id)["NC_ACTIVE"].items()):
-        if titles:
-            try:
-                start_nc(cl, acc_id, int(cid_str), titles)
+                await cl.disconnect()
             except Exception:
                 pass
+            if not sys.stdin.isatty():
+                err_msg = f"Account {acc_id} ({phone}) is not authorized in headless Render. Use *set_session {acc_id} <string>."
+                logging.warning(f"⚠️ {err_msg}")
+                return False, err_msg
+            else:
+                try:
+                    await cl.start(phone=phone)
+                except (EOFError, KeyboardInterrupt):
+                    return False, "Interactive login cancelled/EOF"
+                except Exception as exc:
+                    return False, f"Auth error: {exc}"
 
-    logging.info(f"✅ Account {acc_id} Connected: {me.first_name} (@{me.username or 'None'}) [ID: {me.id}]")
-    return True, f"Connected as {me.first_name}"
+        me = await cl.get_me()
+        CLIENTS[acc_id] = cl
+        MY_IDS[acc_id] = me.id
+        LAST_HEARTBEAT[acc_id] = time.time()
+        USER_INFOS[acc_id] = {
+            "id": me.id,
+            "name": me.first_name,
+            "username": me.username or "No Username",
+            "phone": phone
+        }
+
+        keep_client_alive(acc_id, cl)
+
+        for cid_str, titles in list(get_acc_data(acc_id)["NC_ACTIVE"].items()):
+            if titles:
+                try:
+                    start_nc(cl, acc_id, int(cid_str), titles)
+                except Exception:
+                    pass
+
+        logging.info(f"✅ Account {acc_id} Connected: {me.first_name} (@{me.username or 'None'}) [ID: {me.id}]")
+        return True, f"Connected as {me.first_name}"
 
 
 async def stop_account(acc_id):
-    old_t = CLIENT_RUN_TASKS.pop(acc_id, None)
-    if old_t and not old_t.done():
-        old_t.cancel()
-    for k in list(NC_TASKS.keys()):
-        if k[0] == acc_id:
-            NC_TASKS[k].cancel()
-            NC_TASKS.pop(k, None)
-    cl = CLIENTS.get(acc_id)
-    if cl:
-        try:
-            if cl.is_connected():
-                await cl.disconnect()
-        except Exception:
-            pass
-    MY_IDS.pop(acc_id, None)
-    USER_INFOS.pop(acc_id, None)
-    gc.collect()
+    lock = RECONNECT_LOCKS.setdefault(acc_id, asyncio.Lock())
+    async with lock:
+        old_t = CLIENT_RUN_TASKS.pop(acc_id, None)
+        if old_t and not old_t.done():
+            old_t.cancel()
+        for k in list(NC_TASKS.keys()):
+            if k[0] == acc_id:
+                NC_TASKS[k].cancel()
+                NC_TASKS.pop(k, None)
+        cl = CLIENTS.pop(acc_id, None)
+        if cl:
+            try:
+                if cl.is_connected():
+                    await asyncio.wait_for(cl.disconnect(), timeout=3.0)
+            except Exception:
+                pass
+            del cl
+        MY_IDS.pop(acc_id, None)
+        USER_INFOS.pop(acc_id, None)
+        gc.collect()
 
 
 async def toggle_account_cmd(e, acc_num, turn_on):
@@ -1013,7 +1047,7 @@ async def toggle_account_cmd(e, acc_num, turn_on):
         save_cfg()
         await fb(e, f"⏳ **Starting Account {acc_num}** (`{phone}`)...")
         try:
-            ok, res = await start_account(acc_num)
+            ok, res = await start_account(acc_num, force_fresh=True)
             if ok:
                 uinfo = USER_INFOS.get(acc_num, {})
                 name = uinfo.get("name", f"Acc {acc_num}")
@@ -1037,9 +1071,9 @@ async def toggle_all_accounts_cmd(e, turn_on):
         for aid in (1, 2, 3, 4, 5):
             ACCOUNT_STATES[aid] = True
             try:
-                ok, _ = await start_account(aid)
+                ok, _ = await start_account(aid, force_fresh=True)
                 results.append(f"Acc {aid}: {'🟢' if ok else '⚠️'}")
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(1.2)
             except Exception:
                 results.append(f"Acc {aid}: ❌")
         save_cfg()
@@ -1256,11 +1290,9 @@ def register_handlers(client, acc_id):
                 me = await test_cl.get_me()
                 await test_cl.disconnect()
 
-                await stop_account(target_aid)
-                CLIENTS.pop(target_aid, None)
                 conf["session"] = new_sess
                 ACCOUNT_STATES[target_aid] = True
-                ok, res = await start_account(target_aid)
+                ok, res = await start_account(target_aid, force_fresh=True)
                 save_cfg()
                 if ok:
                     return await fb(e, f"✅ **Account {target_aid} Session Replaced & Saved!**\n👤 `{me.first_name}` (`{me.id}`)\n💾 Restart par bhi yahi session chalega.", d=4)
@@ -2067,7 +2099,7 @@ async def main():
     load_cfg()
 
     print("\n" + "="*65)
-    print("  ⚡ TELETHON 5-ACCOUNT USERBOT (UNIFIED FINAL BUILD)")
+    print("  ⚡ TELETHON 5-ACCOUNT USERBOT (ZOMBIE SOCKET FIXED)")
     print("  Per-Account Isolated • Saved Messages Backup • Render Ready")
     print("="*65)
 
@@ -2079,7 +2111,7 @@ async def main():
         save_cfg(sync_tg=False)
 
     if ACCOUNT_STATES.get(1, True):
-        ok1, res1 = await start_account(1)
+        ok1, res1 = await start_account(1, force_fresh=True)
         if ok1:
             await load_backup_from_tg()
             if CLIENTS.get(1):
@@ -2093,14 +2125,14 @@ async def main():
         if ACCOUNT_STATES.get(aid, False):
             try:
                 print(f"  👉 Starting Account {aid} ({acc['phone']})...")
-                ok, res = await start_account(aid)
+                ok, res = await start_account(aid, force_fresh=True)
                 if ok:
                     uinfo = USER_INFOS.get(aid, {})
                     print(f"     ✅ Connected as: {uinfo.get('name')} (ID: {uinfo.get('id')})")
                     started_count += 1
                 else:
                     print(f"     ⚠️ Account {aid} status: {res}")
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(1.2)
             except Exception as exc:
                 print(f"     ❌ Error starting Account {aid}: {exc}")
         else:
