@@ -32,9 +32,9 @@ DEFAULT_ACCOUNTS = [
     {
         "id": 1,
         "name": "First Account",
-        "api_id": 32657834,
-        "api_hash": "33f16ce47db11ca3a9a9d54e5f9f4f9c",
-        "phone": "+916296599646",
+        "api_id": 33248589,
+        "api_hash": "cb94a9acfa11e9aaf1195610f4144e65",
+        "phone": "+916209065785",
         "session": "1BVtsOLwBu7MlAul6aus_Dqc-NYeZYb5HzuH4U3tv9BLx7niAQUkiEA4FegpUXFkVyJvWHIChOHyDNhyXnBgqUIHhNXUOH1Q8dhUNBZ3B1eUXCg4AJUG0JwYLC0u0r_zDDbeth-vC3AdTdsincSJKSv9PMvYlTgoAyLlCFfSkhUxZ0Ng6tgmdz0hRhfVBDMrJAOn7rzeC6hTwIiVQNMMI10uYk-6fzqDdpLqAbWRlyFd7fYIZhquSTbXsDN0AFHOVSF3mv0Hh8qDw1be4-Y6Wh4e7d0ZemA9I2P1u4Hq8uAM5yUsKL6Tkj3U8Yfg7aki1Rm-5z-eN3KgIyTjkjaxeFl6GlVZIdAU="
     },
     {
@@ -48,25 +48,25 @@ DEFAULT_ACCOUNTS = [
     {
         "id": 3,
         "name": "Third Account",
-        "api_id": 37839576,
-        "api_hash": "b46191fae5afa280f86197eb18fe3a18",
-        "phone": "+918310384715",
+        "api_id": 33272640,
+        "api_hash": "bb1df63726fabb470b0e3f7262511a9b",
+        "phone": "+916306499318",
         "session": "1BVtsOJcBu17g7yxmN3Pgny33Jwdc1dLAoQOeU_lziXEU6jBGIwlSwVph6_lPmOXPTi-9K3qA6HaSiIeiekW0zQ37zUPAGl9hI1yTTZ0mnyv0npZTaygrOunNtBZ7XgXFunqVbJfbepABApnJMdSg4J7loF33A9ZPQMbCohaBjC30ewWHDd01mA7SpdhD69Jcir3NP8mDMU89TJ_MaOQ2rTWnX7b9d5IwSivIa_zMopujOY6bAPUIJAvIi3hkJJY-yHLfEtj97OWq6dh23uZGVSOKBmeiJjJ6bWAYN9kHGs4RDIY3OuA-gjyHsSrWHlyBm6EvffP5uuqfbjHtQiEFOtaCVwWBXg0="
     },
     {
         "id": 4,
         "name": "Fourth Account",
-        "api_id": 37417907,
-        "api_hash": "d8dc35f1ad9e872a9d502145b26a9f18",
-        "phone": "+919866377797",
+        "api_id": 39538277,
+        "api_hash": "17aa161a9eaafef73a0e7e5aa9a665b5",
+        "phone": "+919870857249",
         "session": "1BVtsOHABu1fba1ngqBUltmcvczZBg2eq9DAVjWEGh9i2bS_U6JfoF9zifptnjSn8nRSK_RlTST-GTX0gBEm0BTQLWWLf3JqslbDcGlLzsZowZiWaL0zwE5AshqgUNFIxN56FlAQDd0TY29Zzd4LnranOjC7TM0HObLwG7yiMXy4iTRsrYQNHJS1sYw-4yh3_ytc8pMC7pzCu-v8pxDCJZbec2hgwjE82NbN_YSeAORa3PBCPMz_km4a663Ka47j89Qw8IWtbg_vTxsGQnfFPPGdk48v3hwMg-lG6nbFs5a8gStL3LDF346NIOT8h23fTYbM8IzV2qFEKmhsE68FKo5fCtLai-X4="
     },
     {
         "id": 5,
         "name": "Fifth Account",
-        "api_id": 33889697,
-        "api_hash": "9dd5f71e95bc27b24af405ebf10e2ae6",
-        "phone": "+918409670444",
+        "api_id": 34874968,
+        "api_hash": "ef6de5c8b022888bcb58b690aab26eea",
+        "phone": "+18459083686",
         "session": "1AZWarzQBuwboQHEImyNT4oHajE00iteyOOzwFbjQp7Q1MjrO_eNZQWVZTtazEq4XKA6NqtthiFDBrsbwNAXRK0UnO_6cpUEiFhvjQF4ozme9D33B82nwJyAKs1KpU6ZaABDieJLsvX31_rXgmxGBIyG-XzoikSIjniWNW7Fv_0_Y9SOu0aN9xL_K3C2VDAO-0tXVM_qdwS7irl1VqEsR0SD_Gq7O4C7m1A3YAbHobcnasCKqaA5nnLTp-E1xTEHODJDjRObD8hT0lw_U5SjEVDg5APAn2oWH4GyRqhrS45Fgzr_MBsWBkYGZAMYaqXIxrncrSUPaFlu0eSG4T6scbvo-Ouuucx4="
     }
 ]
