@@ -130,7 +130,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     stream=sys.stdout
 )
-# Silence noisy Telethon disconnect logs
 logging.getLogger("telethon.network.mtprotosender").setLevel(logging.WARNING)
 logging.getLogger("telethon.client.telegrambaseclient").setLevel(logging.WARNING)
 
@@ -157,14 +156,16 @@ def get_acc_data(acc_id):
             "REPLY_CHATS": set(),
             "MUTE_CHATS": set(),
             "LOCK_CHATS": set(),
-            "UNMUTE_EXEMPTS": set(),
+            "UNMUTE_EXEMPTS": set(),      # Exceptional unmute for DMs/Users/GCs
+            "GC_UNMUTE_EXEMPTS": set(),   # Exceptional unmute specifically for GC/Channels
             "DEL_NAME_CHATS": set(),
             "PIN_CHATS": set(),
             "PIN_EXEMPTS": set(),
             "PIN_DEL_CHATS": set(),
             "PIN_ALL": False,
             "PIN_DEL_ALL": False,
-            "MUTE_ALL": False,
+            "MUTE_ALL": False,            # Global DM-only mute
+            "MUTE_GC_ALL": False,         # Global GC & Channel-only mute
             "T_REPLY": {},
             "T_CUSTOM": {},
             "T_MUTE": {},
@@ -201,6 +202,41 @@ def clean_session_str(raw):
     if not raw or not isinstance(raw, str):
         return ""
     return raw.strip(" \n\r\t\u3164\u200b\ufeff")
+
+
+def id_variants(x):
+    """Returns all possible integer forms of a peer/chat ID (raw, negative, -100 prefixed) so exemptions never miss."""
+    if x is None:
+        return set()
+    try:
+        val = int(x)
+    except Exception:
+        return {x}
+    s = str(abs(val))
+    variants = {val, abs(val), -abs(val)}
+    if s.startswith("100") and len(s) > 10:
+        raw = int(s[3:])
+        variants.update({raw, -raw})
+    else:
+        variants.add(int(f"-100{s}"))
+    return variants
+
+
+def is_in_id_set(target_id, id_set):
+    if target_id is None or not id_set:
+        return False
+    return bool(id_variants(target_id) & id_set)
+
+
+def add_to_id_set(target_id, id_set):
+    if target_id is not None:
+        id_set.add(int(target_id))
+
+
+def remove_from_id_set(target_id, id_set):
+    if target_id is not None:
+        for v in id_variants(target_id):
+            id_set.discard(v)
 
 
 def is_target_user(acc_id, cid, uid):
@@ -337,7 +373,9 @@ def _build_state_dict():
             "m": list(st["MUTE_CHATS"]),
             "l": list(st["LOCK_CHATS"]),
             "u": list(st["UNMUTE_EXEMPTS"]),
+            "gu": list(st["GC_UNMUTE_EXEMPTS"]),
             "all_dm": st["MUTE_ALL"],
+            "all_gc": st["MUTE_GC_ALL"],
             "del_name_chats": list(st["DEL_NAME_CHATS"]),
             "pin": list(st["PIN_CHATS"]),
             "pin_all": st["PIN_ALL"],
@@ -407,8 +445,10 @@ def _apply_state_dict(d):
             st["MUTE_CHATS"].clear(); st["MUTE_CHATS"].update(ad.get("m", []))
             st["LOCK_CHATS"].clear(); st["LOCK_CHATS"].update(ad.get("l", []))
             st["UNMUTE_EXEMPTS"].clear(); st["UNMUTE_EXEMPTS"].update(ad.get("u", []))
+            st["GC_UNMUTE_EXEMPTS"].clear(); st["GC_UNMUTE_EXEMPTS"].update(ad.get("gu", []))
             st["DEL_NAME_CHATS"].clear(); st["DEL_NAME_CHATS"].update(ad.get("del_name_chats", []))
             st["MUTE_ALL"] = bool(ad.get("all_dm", False))
+            st["MUTE_GC_ALL"] = bool(ad.get("all_gc", False))
             st["PIN_CHATS"].clear(); st["PIN_CHATS"].update(ad.get("pin", []))
             st["PIN_ALL"] = bool(ad.get("pin_all", False))
             st["PIN_DEL_CHATS"].clear(); st["PIN_DEL_CHATS"].update(ad.get("pin_del", []))
@@ -448,6 +488,8 @@ async def sync_backup_to_tg():
                     st = get_acc_data(aid)
                     if len(st["UNMUTE_EXEMPTS"]) > 30:
                         st["UNMUTE_EXEMPTS"] = set(list(st["UNMUTE_EXEMPTS"])[-30:])
+                    if len(st["GC_UNMUTE_EXEMPTS"]) > 30:
+                        st["GC_UNMUTE_EXEMPTS"] = set(list(st["GC_UNMUTE_EXEMPTS"])[-30:])
                 d = _build_state_dict()
                 compact = json.dumps(d, separators=(",", ":"), ensure_ascii=False)
                 payload = f"{BACKUP_TAG}\n```json\n{compact}\n```"
@@ -583,7 +625,7 @@ def uname(u):
     raw_name = (getattr(u, "first_name", "") or getattr(u, "title", "") or f"User_{uid or ''}").strip()
     clean_name = re.sub(r"[\[\]\(\)*_`]", "", raw_name).strip() or f"User_{uid}"
     if uid:
-        return f"[{clean_name}](tg://user?id={uid})"
+        return f"[{clean_name}](tg://user?ID={uid})"
     return f"@{clean_name}"
 
 
@@ -599,7 +641,7 @@ async def get_mention(e):
             s = await e.get_sender()
         except Exception:
             s = None
-    mention = uname(s) if s else f"[User](tg://user?id={sid})"
+    mention = uname(s) if s else f"[User](tg://user?ID={sid})"
     if len(USER_CACHE) > 400:
         USER_CACHE.clear()
     USER_CACHE[sid] = mention
@@ -644,7 +686,8 @@ async def toggle_target(client, acc_id, e, arg, dic, label, is_stop=False):
         dic.setdefault(cid, set()).update(x.id for x in t)
         if dic in (st["T_MUTE"], st["T_LOCK"], st["T_NC_M"], st["T_NC_L"]):
             for x in t:
-                st["UNMUTE_EXEMPTS"].discard(x.id)
+                remove_from_id_set(x.id, st["UNMUTE_EXEMPTS"])
+                remove_from_id_set(x.id, st["GC_UNMUTE_EXEMPTS"])
         msg = f"🎯 **{label} ON [Acc {acc_id}]** ({len(t)}): " + ", ".join(uname(x) for x in t)
 
     save_cfg()
@@ -850,7 +893,7 @@ async def nc_worker(client, acc_id, cid, names):
     try:
         while task_key in NC_TASKS:
             title = names[i % len(names)]
-            i += 1
+            I += 1
             ok, reason = await execute_title_change(client, acc_id, cid, title)
             if not ok:
                 if reason == "ChatAdminRequired":
@@ -910,7 +953,6 @@ def keep_client_alive(acc_id, cl):
         except Exception:
             pass
 
-        # Jab socket disconnect ho jaye toh fresh rebuild trigger karein
         if ACCOUNT_STATES.get(acc_id, False) and CLIENTS.get(acc_id) is cl:
             await asyncio.sleep(3)
             await start_account(acc_id, force_fresh=True)
@@ -929,7 +971,6 @@ async def start_account(acc_id, force_fresh=False):
         if old_cl and old_cl.is_connected() and not force_fresh:
             return True, "Already connected"
 
-        # Purane dead/zombie client ko safely destroy karein taaki stale state na rahe
         if old_cl is not None:
             old_t = CLIENT_RUN_TASKS.pop(acc_id, None)
             if old_t and not old_t.done():
@@ -952,7 +993,6 @@ async def start_account(acc_id, force_fresh=False):
         is_string_session = isinstance(raw_session, str) and len(raw_session) > 50 and not raw_session.endswith(".session")
         session_instance = StringSession(raw_session) if is_string_session else raw_session
 
-        # Fresh client banayein (auto_reconnect=False taaki hamara lock-protected manager handle kare)
         cl = TelegramClient(
             session_instance,
             api_id,
@@ -1117,58 +1157,59 @@ async def show_accounts_status(e):
 
 
 # =====================================================================
-# UNIFIED HELP MENU (COMMAND LIST 1 + COMMAND LIST 2)
+# ㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤᴇ Π ᴇ π ᴢ 0 Πㅤ♚
 # =====================================================================
-HELP = """📋 **USERBOT ALL COMMANDS & CONTROLS (LIST 1 + LIST 2)**
+"""📋 **USERBOT ALL COMMANDS & CONTROLS **
 
 📱 **5-ACCOUNT MANAGEMENT & LIVE SESSION REPLACE:**
-• `*acc <1-5> on` / `*acc <1-5> off` ➔ Turn ON/OFF specific account
-• `*acc status` / `*accs` ➔ View status of all 5 accounts
-• `*acc all on` / `*acc all off` ➔ Staggered ON / Sleep unused accounts
-• `*set_session <1-5> <string>` ➔ Replace & save session string live from Account 1
+- `*acc <1-5> on` / `*acc <1-5> off` ➔ Turn ON/OFF specific account
+- `*acc status` / `*accs` ➔ View status of all 5 accounts
+- `*acc all on` / `*acc all off` ➔ Staggered ON / Sleep unused accounts
+- `*set_session <1-5> <string>` ➔ Replace & save session string live from Account 1
 
 ⚡ **CUSTOM COMMANDS (ADD LIVE FROM ANY CHAT):**
-• `*addcmd *trigger | reply text` ➔ Add a new custom command
-• `*delcmd *trigger` ➔ Remove a custom command
-• `*cmds` ➔ View your added custom commands
+- `*addcmd *trigger | reply text` ➔ Add a new custom command
+- `*delcmd *trigger` ➔ Remove a custom command
+- `*cmds` ➔ View your added custom commands
 
 📌 **MESSAGE PINNING:**
-• `*pin` / `*pin on` / `*stop pin` / `*unpin` / `*pin off` ➔ Auto-pin own messages
-• `*pin <IDs/@usernames>` / `*stop pin <IDs/@usernames>` ➔ Multi-chat auto-pin
-• `*pinall` / `*stop pinall` / `*unpinall` ➔ Global auto-pinning
-• `*pin except` / `*stop pin except` ➔ Exempt chat from global auto-pinning
-• `*pindel` / `*stop pindel` / `*pindelall` / `*stop pindelall` ➔ Auto-delete pin notifications
+- `*pin` / `*pin on` / `*stop pin` / `*unpin` / `*pin off` ➔ Auto-pin own messages
+- `*pin <IDs/@usernames>` / `*stop pin <IDs/@usernames>` ➔ Multi-chat auto-pin
+- `*pinall` / `*stop pinall` / `*unpinall` ➔ Global auto-pinning
+- `*pin except` / `*stop pin except` ➔ Exempt chat from global auto-pinning
+- `*pindel` / `*stop pindel` / `*pindelall` / `*stop pindelall` ➔ Auto-delete pin notifications
 
 🔄 **CONTINUOUS TITLE CHANGER (NC) & GC LOCK:**
-• `*nc` / `*nc n1 | n2 | n3 | n4 | n5` / `*nc setup` / `*stopnc` ➔ Title loop
-• `*gc <name>` / `*stop gc` ➔ Lock group name
-• `*delname` / `*stop delname` ➔ Auto-delete group name change service messages
+- `*nc` / `*nc n1 | n2 | n3 | n4 | n5` / `*nc setup` / `*stopnc` ➔ Title loop
+- `*gc <name>` / `*stop gc` ➔ Lock group name
+- `*delname` / `*stop delname` ➔ Auto-delete group name change service messages
 
 🎯 **TARGET NC & TARGET MESSAGES (ISOLATED PER ACCOUNT):**
-• `*target nc reply/mute/lock <@user/ID>` & `*stop target nc ...`
-• `*target delname <@user/ID>` & `*stop target delname`
-• `*target reply <@user/ID>` & `*stop target reply` ➔ 5-slot rotating auto-reply
-• `*target <custom_text>` (reply) & `*stop target` ➔ Custom auto-reply to user
-• `*target mute <@user/ID>` & `*stop target mute`
-• `*target lock <@user/ID>` & `*stop target lock`
-• `*target react <emoji>` (reply or `@chat`) & `*stop target react`
+- `*target nc reply/mute/lock <@user/ID>` & `*stop target nc ...`
+- `*target delname <@user/ID>` & `*stop target delname`
+- `*target reply <@user/ID>` & `*stop target reply` ➔ 5-slot rotating auto-reply
+- `*target <custom_text>` (reply) & `*stop target` ➔ Custom auto-reply to user
+- `*target mute <@user/ID>` & `*stop target mute`
+- `*target lock <@user/ID>` & `*stop target lock`
+- `*target react <emoji>` (reply or `@chat`) & `*stop target react`
 
-👥 **GROUP COMMANDS (5 Custom Rotating Auto-Replies):**
-• `*replyall` / `*stop replyall` (`*unreplyall`)
-• `*gcmsgs` / `*setgc <1-5> <msg>`
-• `*mutegc` / `*stop mutegc` (`*unmutegc`)
-• `*lockall` / `*stop lockall` (`*unlockall`)
+👥 **GROUP & CHANNEL COMMANDS (5 Custom Rotating Auto-Replies):**
+- `*replyall` / `*stop replyall` (`*unreplyall`)
+- `*gcmsgs` / `*setgc <1-5> <msg>`
+- `*mutegc` / `*stop mutegc` (`*unmutegc`) ➔ Mute current or target GC/Channel
+- `*mutegcall` / `*stop mutegcall` (`*unmutegcall`) ➔ Global mute for ALL Groups & Channels (use `*unmute` to exempt any GC/Channel or user)
+- `*lockall` / `*stop lockall` (`*unlockall`)
 
 💬 **DM COMMANDS & EXCEPTIONAL UNMUTE:**
-• `*reply` / `*stop reply` (`*unreply`) / `*dmmsgs` / `*setdm <1-5> <msg>`
-• `*mute` / `*stop mute` (`*unmute` — also works as exceptional unmute in MuteAll/MuteGC)
-• `*muteall` / `*stop muteall` (`*unmuteall`)
-• `*lock` / `*stop lock` (`*unlock`)
+- `*reply` / `*stop reply` (`*unreply`) / `*dmmsgs` / `*setdm <1-5> <msg>`
+- `*mute` / `*stop mute` (`*unmute` — exceptional unmute in `*muteall` & `*mutegcall`)
+- `*muteall` / `*stop muteall` (`*unmuteall`) ➔ Global mute for ALL DMs only (use `*unmute` to exempt any DM)
+- `*lock` / `*stop lock` (`*unlock`)
 
 🔥 **EXTRA & STATUS CONTROLS:**
-• `*react all <emoji>` / `*stop all react` ➔ Auto-react to all messages in chat/channel
-• `*spam <count> <text>` / `*stop spam` ➔ Flood-safe spammer
-• `*alive` / `*ping` / `*save` / `*status` / `*stopall` (`*stop all`)
+- `*react all <emoji>` / `*stop all react` ➔ Auto-react to all messages in chat/channel
+- `*spam <count> <text>` / `*stop spam` ➔ Flood-safe spammer
+- `*alive` / `*ping` / `*save` / `*status` / `*stopall` (`*stop all`)
 💡 *Add `@username` or `-100chatid` at the end of commands to control any chat remotely.*"""
 
 
@@ -1418,8 +1459,8 @@ def register_handlers(client, acc_id):
             target_cid, _ = await resolve_remote_chat(client, e, rem_arg)
             stop_nc_task(acc_id, target_cid)
             st["REPLY_CHATS"].discard(target_cid)
-            st["MUTE_CHATS"].discard(target_cid)
-            st["LOCK_CHATS"].discard(target_cid)
+            remove_from_id_set(target_cid, st["MUTE_CHATS"])
+            remove_from_id_set(target_cid, st["LOCK_CHATS"])
             st["DEL_NAME_CHATS"].discard(target_cid)
             st["PIN_CHATS"].discard(target_cid)
             st["PIN_DEL_CHATS"].discard(target_cid)
@@ -1758,19 +1799,32 @@ def register_handlers(client, acc_id):
             save_cfg()
             return await fb(e, f"✅ GC **ReplyAll ON on `{target_cid}` [Acc {acc_id}]**")
 
+        # Global MuteGCAll & Stop (*mutegcall / *stop mutegcall / *unmutegcall)
+        if cl in ("stop mutegcall", "stop mutegc all", "stop_mutegcall", "stopmutegcall", "unmutegcall", "unmutegc all", "mutegcall stop", "mutegcall off"):
+            st["MUTE_GC_ALL"] = False
+            st["GC_UNMUTE_EXEMPTS"].clear()
+            save_cfg()
+            return await fb(e, f"🔓 **Global Group/Channel MuteGCAll OFF [Acc {acc_id}]**")
+        if cl in ("mutegcall", "mutegc all", "mute_gc_all"):
+            st["MUTE_GC_ALL"] = True
+            save_cfg()
+            return await fb(e, f"🔒 **Global Group/Channel MuteGCAll ON [Acc {acc_id}]** (DMs safe; use `*unmute` to exempt any GC/Channel or user)")
+
         # Group MuteGC & Stop
         if cl.startswith(("stop mutegc", "stop mute_gc", "stopmutegc", "unmutegc", "mutegc stop", "mutegc off", "stop mutegroup")):
             rem = re.sub(r"^(?:stop\s+mutegc|stop\s+mute_gc|stopmutegc|unmutegc|mutegc\s+stop|mutegc\s+off|stop\s+mutegroup)", "", c, flags=re.IGNORECASE).strip()
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["MUTE_CHATS"].discard(target_cid)
-            st["UNMUTE_EXEMPTS"].add(target_cid)
+            remove_from_id_set(target_cid, st["MUTE_CHATS"])
+            add_to_id_set(target_cid, st["GC_UNMUTE_EXEMPTS"])
+            add_to_id_set(target_cid, st["UNMUTE_EXEMPTS"])
             save_cfg()
-            return await fb(e, f"🛑 GC **MuteGC OFF on `{target_cid}` [Acc {acc_id}]**")
+            return await fb(e, f"🛑 GC **MuteGC OFF & Exempted on `{target_cid}` [Acc {acc_id}]**")
         if cl.startswith(("mutegc", "mute_gc", "mutegroup")):
             rem = re.sub(r"^(?:mutegc|mute_gc|mutegroup)", "", c, flags=re.IGNORECASE).strip()
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["MUTE_CHATS"].add(target_cid)
-            st["UNMUTE_EXEMPTS"].discard(target_cid)
+            add_to_id_set(target_cid, st["MUTE_CHATS"])
+            remove_from_id_set(target_cid, st["GC_UNMUTE_EXEMPTS"])
+            remove_from_id_set(target_cid, st["UNMUTE_EXEMPTS"])
             save_cfg()
             return await fb(e, f"✅ GC **MuteGC ON on `{target_cid}` [Acc {acc_id}]**")
 
@@ -1778,13 +1832,15 @@ def register_handlers(client, acc_id):
         if cl.startswith(("stop lockall", "stop lock_all", "stoplockall", "unlockall", "lockall stop", "lockall off", "stop lockgroup")):
             rem = re.sub(r"^(?:stop\s+lockall|stop\s+lock_all|stoplockall|unlockall|lockall\s+stop|lockall\s+off|stop\s+lockgroup)", "", c, flags=re.IGNORECASE).strip()
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["LOCK_CHATS"].discard(target_cid)
+            remove_from_id_set(target_cid, st["LOCK_CHATS"])
             save_cfg()
             return await fb(e, f"🛑 GC **LockAll OFF on `{target_cid}` [Acc {acc_id}]**")
         if cl.startswith(("lockall", "lock_all", "lockgroup")):
             rem = re.sub(r"^(?:lockall|lock_all|lockgroup)", "", c, flags=re.IGNORECASE).strip()
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["LOCK_CHATS"].add(target_cid)
+            add_to_id_set(target_cid, st["LOCK_CHATS"])
+            remove_from_id_set(target_cid, st["GC_UNMUTE_EXEMPTS"])
+            remove_from_id_set(target_cid, st["UNMUTE_EXEMPTS"])
             save_cfg()
             return await fb(e, f"🛡️ GC **LockAll ON on `{target_cid}` [Acc {acc_id}]**")
 
@@ -1802,7 +1858,7 @@ def register_handlers(client, acc_id):
             save_cfg()
             return await fb(e, f"✅ DM **Reply ON on `{target_cid}` [Acc {acc_id}]**")
 
-        # Exceptional Unmute (*unmute / *stop mute)
+        # Exceptional Unmute (*unmute / *stop mute) — Works for replied user, @username/@chat/ID, OR current chat/DM
         if cl.startswith(("stop mute", "stop_mute", "stopmute", "unmute", "mute stop", "mute off")):
             rem = re.sub(r"^(?:stop\s+mute|stop_mute|stopmute|unmute|mute\s+stop|mute\s+off)", "", c, flags=re.IGNORECASE).strip()
             if e.is_reply:
@@ -1812,9 +1868,10 @@ def register_handlers(client, acc_id):
                     for dic in (st["T_MUTE"], st["T_LOCK"], st["T_NC_M"], st["T_NC_L"]):
                         if cid in dic:
                             dic[cid].discard(uid)
-                    st["UNMUTE_EXEMPTS"].add(uid)
+                    add_to_id_set(uid, st["UNMUTE_EXEMPTS"])
+                    add_to_id_set(uid, st["GC_UNMUTE_EXEMPTS"])
                     save_cfg()
-                    return await fb(e, f"🔊 **Exceptional Unmute ON for user `{uid}` [Acc {acc_id}]** (Safe even in MuteAll/MuteGC/LockAll)")
+                    return await fb(e, f"🔊 **Exceptional Unmute ON for user `{uid}` [Acc {acc_id}]** (Safe in MuteAll, MuteGCAll & LockAll)")
             if rem:
                 t_users = await get_targets(client, e, rem)
                 if t_users:
@@ -1822,15 +1879,19 @@ def register_handlers(client, acc_id):
                         for dic in (st["T_MUTE"], st["T_LOCK"], st["T_NC_M"], st["T_NC_L"]):
                             if cid in dic:
                                 dic[cid].discard(u.id)
-                        st["UNMUTE_EXEMPTS"].add(u.id)
+                        remove_from_id_set(u.id, st["MUTE_CHATS"])
+                        remove_from_id_set(u.id, st["LOCK_CHATS"])
+                        add_to_id_set(u.id, st["UNMUTE_EXEMPTS"])
+                        add_to_id_set(u.id, st["GC_UNMUTE_EXEMPTS"])
                     save_cfg()
                     return await fb(e, f"🔊 **Exceptional Unmute ON [Acc {acc_id}]:** " + ", ".join(uname(x) for x in t_users))
 
-            st["MUTE_CHATS"].discard(cid)
-            st["LOCK_CHATS"].discard(cid)
-            st["UNMUTE_EXEMPTS"].add(cid)
+            remove_from_id_set(cid, st["MUTE_CHATS"])
+            remove_from_id_set(cid, st["LOCK_CHATS"])
+            add_to_id_set(cid, st["UNMUTE_EXEMPTS"])
+            add_to_id_set(cid, st["GC_UNMUTE_EXEMPTS"])
             save_cfg()
-            return await fb(e, f"🛑 **Exceptional Unmute ON for this chat/DM [Acc {acc_id}]**")
+            return await fb(e, f"🔊 **Exceptional Unmute ON for this chat/DM (`{cid}`) [Acc {acc_id}]**")
 
         # Mute (*mute)
         if cl == "mute" or cl.startswith("mute "):
@@ -1840,48 +1901,58 @@ def register_handlers(client, acc_id):
                 if rep and rep.sender_id:
                     uid = rep.sender_id
                     st["T_MUTE"].setdefault(cid, set()).add(uid)
-                    st["UNMUTE_EXEMPTS"].discard(uid)
+                    remove_from_id_set(uid, st["UNMUTE_EXEMPTS"])
+                    remove_from_id_set(uid, st["GC_UNMUTE_EXEMPTS"])
                     save_cfg()
                     return await fb(e, f"🔇 **User `{uid}` Muted [Acc {acc_id}]**")
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["MUTE_CHATS"].add(target_cid)
-            st["UNMUTE_EXEMPTS"].discard(target_cid)
+            add_to_id_set(target_cid, st["MUTE_CHATS"])
+            remove_from_id_set(target_cid, st["UNMUTE_EXEMPTS"])
+            remove_from_id_set(target_cid, st["GC_UNMUTE_EXEMPTS"])
             save_cfg()
             return await fb(e, f"✅ **Mute ON on `{target_cid}` [Acc {acc_id}]**")
 
-        # Global MuteAll & Stop
+        # Global DM-Only MuteAll & Stop (*muteall / *stop muteall / *unmuteall)
         if cl in ("stop muteall", "stop mute all", "stop_muteall", "stopmuteall", "unmuteall", "unmute all", "muteall stop", "muteall off"):
             st["MUTE_ALL"] = False
             st["UNMUTE_EXEMPTS"].clear()
             save_cfg()
-            return await fb(e, f"🔓 **Global MuteAll OFF [Acc {acc_id}]**")
+            return await fb(e, f"🔓 **Global DM MuteAll OFF [Acc {acc_id}]**")
         if cl in ("muteall", "mute all", "mute_all"):
             st["MUTE_ALL"] = True
             save_cfg()
-            return await fb(e, f"🔒 **Global MuteAll ON [Acc {acc_id}]** (Use `*unmute` to exempt any user/DM)")
+            return await fb(e, f"🔒 **Global DM MuteAll ON [Acc {acc_id}]** (Only DMs muted; GC/Channels safe; use `*unmute` to exempt any DM)")
 
         # DM Lock & Stop
         if cl.startswith(("stop lock", "stop_lock", "stoplock", "unlock", "lock stop", "lock off")):
             rem = re.sub(r"^(?:stop\s+lock|stop_lock|stoplock|unlock|lock\s+stop|lock\s+off)", "", c, flags=re.IGNORECASE).strip()
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["LOCK_CHATS"].discard(target_cid)
+            remove_from_id_set(target_cid, st["LOCK_CHATS"])
             save_cfg()
             return await fb(e, f"🛑 **Lock OFF on `{target_cid}` [Acc {acc_id}]**")
         if cl == "lock" or cl.startswith("lock "):
             rem = c[4:].strip()
             target_cid, _ = await resolve_remote_chat(client, e, rem)
-            st["LOCK_CHATS"].add(target_cid)
+            add_to_id_set(target_cid, st["LOCK_CHATS"])
+            remove_from_id_set(target_cid, st["UNMUTE_EXEMPTS"])
+            remove_from_id_set(target_cid, st["GC_UNMUTE_EXEMPTS"])
             save_cfg()
             return await fb(e, f"🛡️ **Lock ON on `{target_cid}` [Acc {acc_id}]**")
 
         # Status Overview
         if cl == "status":
+            is_exempt_now = is_in_id_set(cid, st["UNMUTE_EXEMPTS"]) or is_in_id_set(cid, st["GC_UNMUTE_EXEMPTS"])
             r = "🟢 ON" if cid in st["REPLY_CHATS"] else "🔴 OFF"
-            m = "🟢 ON" if (cid in st["MUTE_CHATS"] or (st["MUTE_ALL"] and cid not in st["UNMUTE_EXEMPTS"])) else "🔴 OFF"
-            l = "🟢 ON" if cid in st["LOCK_CHATS"] else "🔴 OFF"
+            m_active = (
+                is_in_id_set(cid, st["MUTE_CHATS"])
+                or (e.is_private and st["MUTE_ALL"] and not is_in_id_set(cid, st["UNMUTE_EXEMPTS"]))
+                or ((e.is_group or e.is_channel) and st["MUTE_GC_ALL"] and not is_in_id_set(cid, st["GC_UNMUTE_EXEMPTS"]))
+            )
+            m = "🟢 ON" if m_active else "🔴 OFF"
+            l = "🟢 ON" if is_in_id_set(cid, st["LOCK_CHATS"]) else "🔴 OFF"
             nc = "🟢 ON" if (acc_id, cid) in NC_TASKS else "🔴 OFF"
             gc_l = f"🟢 `{st['GC_LOCK'][cid]}`" if cid in st["GC_LOCK"] else "🔴 OFF"
-            ex = " (Exempted)" if cid in st["UNMUTE_EXEMPTS"] else ""
+            ex = " (Exempted)" if is_exempt_now else ""
             t_r_count = len(st["T_REPLY"].get(cid, set())) + len(st["T_CUSTOM"].get(cid, {}))
             t_m_count = len(st["T_MUTE"].get(cid, set()))
             t_l_count = len(st["T_LOCK"].get(cid, set()))
@@ -1899,9 +1970,9 @@ def register_handlers(client, acc_id):
                 f"⚙️ **CHAT STATUS (Account {acc_id} Only)**\n"
                 f"• Continuous NC: {nc} | GC Lock: {gc_l}\n"
                 f"• Auto-Reply: {r} | Mute: {m}{ex} (Targets: {t_m_count})\n"
-                f"• Lock State: {l} (Targets: {t_l_count}) | Unmute Exempts: {len(st['UNMUTE_EXEMPTS'])}\n"
+                f"• Lock State: {l} (Targets: {t_l_count}) | Exempts: {len(st['UNMUTE_EXEMPTS'])}\n"
                 f"• Auto-Del Name Msgs: {del_st} (Targets: {t_del_count})\n"
-                f"• Global MuteAll: {'🟢 ON' if st['MUTE_ALL'] else '🔴 OFF'}\n"
+                f"• Global DM MuteAll: {'🟢 ON' if st['MUTE_ALL'] else '🔴 OFF'} | Global GC MuteGCAll: {'🟢 ON' if st['MUTE_GC_ALL'] else '🔴 OFF'}\n"
                 f"• Target Replies: {t_r_count} | React All: {react_st}\n"
                 f"📌 Auto Pin: {pin_auto} | Global Pin: {pin_glob} | Pin Exempt: {pin_exc}\n"
                 f"🗑️ Pin Notif Delete: {pindel_st} | Custom Cmds: {len(st['CUSTOM_CMDS'])}\n"
@@ -1946,10 +2017,15 @@ def register_handlers(client, acc_id):
                 await handle_pin_notification(client, acc_id, e)
                 return
 
-        is_exempt = (sid in st["UNMUTE_EXEMPTS"]) or (cid in st["UNMUTE_EXEMPTS"])
+        is_private = bool(e.is_private)
+        is_gc_or_channel = bool(e.is_group or e.is_channel)
+
+        is_user_exempt = is_in_id_set(sid, st["UNMUTE_EXEMPTS"]) or is_in_id_set(sid, st["GC_UNMUTE_EXEMPTS"])
+        is_dm_exempt = is_in_id_set(cid, st["UNMUTE_EXEMPTS"]) or is_user_exempt
+        is_gc_exempt = is_in_id_set(cid, st["GC_UNMUTE_EXEMPTS"]) or is_in_id_set(cid, st["UNMUTE_EXEMPTS"]) or is_user_exempt
 
         should_delete = False
-        if not is_exempt:
+        if not is_user_exempt:
             if cid in st["T_NC_L"] and sid in st["T_NC_L"][cid]:
                 should_delete = True
             elif cid in st["T_NC_M"] and sid in st["T_NC_M"][cid]:
@@ -1957,12 +2033,16 @@ def register_handlers(client, acc_id):
                 asyncio.create_task(execute_title_change(client, acc_id, cid, f"🚫 MUTED: User {sid}"))
             elif cid in st["T_LOCK"] and sid in st["T_LOCK"][cid]:
                 should_delete = True
-            elif cid in st["LOCK_CHATS"]:
-                should_delete = True
             elif cid in st["T_MUTE"] and sid in st["T_MUTE"][cid]:
                 should_delete = True
-            elif cid in st["MUTE_CHATS"] or st["MUTE_ALL"]:
-                should_delete = True
+
+        if not should_delete:
+            if is_private and not is_dm_exempt:
+                if is_in_id_set(cid, st["LOCK_CHATS"]) or is_in_id_set(cid, st["MUTE_CHATS"]) or st["MUTE_ALL"]:
+                    should_delete = True
+            elif is_gc_or_channel and not is_gc_exempt:
+                if is_in_id_set(cid, st["LOCK_CHATS"]) or is_in_id_set(cid, st["MUTE_CHATS"]) or st["MUTE_GC_ALL"]:
+                    should_delete = True
 
         if should_delete:
             del_key = (acc_id, cid, e.id)
@@ -2099,7 +2179,7 @@ async def main():
     load_cfg()
 
     print("\n" + "="*65)
-    print("  ⚡ TELETHON 5-ACCOUNT USERBOT (ZOMBIE SOCKET FIXED)")
+    print("  ⚡ TELETHON 5-ACCOUNT USERBOT (SPLIT MUTEALL + MUTEGCALL)")
     print("  Per-Account Isolated • Saved Messages Backup • Render Ready")
     print("="*65)
 
