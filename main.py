@@ -51,7 +51,7 @@ DEFAULT_ACCOUNTS = [
         "api_id": 33272640,
         "api_hash": "bb1df63726fabb470b0e3f7262511a9b",
         "phone": "+916306499318",
-        "session": "1BVtsOJcBu17g7yxmN3Pgny33Jwdc1dLAoQOeU_lziXEU6jBGIwlSwVph6_lPmOXPTi-9K3qA6HaSiIeiekW0zQ37zUPAGl9hI1yTTZ0mnyv0npZTaygrOunNtBZ7XgXFunqVbJfbepABApnJMdSg4J7loF33A9ZPQMbCohaBjC30ewWHDd01mA7SpdhD69Jcir3NP8mDMU89TJ_MaOQ2rTWnX7b9d5IwSivIa_zMopujOY6bAPUIJAvIi3hkJJY-yHLfEtj97OWq6dh23uZGVSOKBmeiJjJ6bWAYN9kHGs4RDIY3OuA-gjyHsSrWHlyBm6EvffP5uuqfbjHtQiEFOtaCVwWBXg0="
+        "session": "1BVtsOMEBu4Z58KE8tMo-VCwkrPfS9a78BUJuNtcERLr1k7eTBjK6nm-rBLI_Z4KeWKUGs1cjLjBIo6v4OpaxrzIO9uII34Q38WmwxK5NVwxoFbD3BfAWLvprxYURbFS2p0J-5TAPcxuBd5Tr7Fxn5WKEvDCbn-RNmTR_DCUtlRc3OYm-oaI9yCtouSGS1KLF1jE2um8vYz41WN2xoGlqQL8oLIqTM1-Gziw5BO6wtnoqoVthS58nZt-axa39c9Hpi-nZaX7U7df7SzLpx2x47LDKZR_m0BP8J0GVju2-vnW_5eWFWOjIy5A7oKITe9Ar8ss4XZrQM4LsnrVUAghAh2Mly46kW6A="
     },
     {
         "id": 4,
@@ -59,7 +59,7 @@ DEFAULT_ACCOUNTS = [
         "api_id": 39538277,
         "api_hash": "17aa161a9eaafef73a0e7e5aa9a665b5",
         "phone": "+919870857249",
-        "session": "1BVtsOHABu1fba1ngqBUltmcvczZBg2eq9DAVjWEGh9i2bS_U6JfoF9zifptnjSn8nRSK_RlTST-GTX0gBEm0BTQLWWLf3JqslbDcGlLzsZowZiWaL0zwE5AshqgUNFIxN56FlAQDd0TY29Zzd4LnranOjC7TM0HObLwG7yiMXy4iTRsrYQNHJS1sYw-4yh3_ytc8pMC7pzCu-v8pxDCJZbec2hgwjE82NbN_YSeAORa3PBCPMz_km4a663Ka47j89Qw8IWtbg_vTxsGQnfFPPGdk48v3hwMg-lG6nbFs5a8gStL3LDF346NIOT8h23fTYbM8IzV2qFEKmhsE68FKo5fCtLai-X4="
+        "session": "1BVtsOMEBuxBCxv_Guh-sIjr4dZ_Cdo3nwYrLKAjte73Q-Tiz6S2_szIo5-CzvjaCx-xsNucdvpGCjuCS7TbYUZMqPjIAOz1YWoDOIIkZZXicxOZDn7ThRWceDqh2DR3BSobqpdtUiT-cKqRMKhivl1PW9vYA6-8Le2wM9pvIo-rBFViIziJiKQmY1LuifGF_U1RxXjXIlJ2kmApmG4y6Z5SSBMvWNNKi2vAQ_ezhgYd58VFF02bjNn2h4pqpHdeF3cOmewtwgrjs8EdZogBj479Ck6iv3HZXW8G7ffzRkkIP-mpvSDV6e5QgbaTr500dPSPuSTJMZzpU-0Y_4DgXgAtHglvJjTY="
     },
     {
         "id": 5,
@@ -67,7 +67,7 @@ DEFAULT_ACCOUNTS = [
         "api_id": 34874968,
         "api_hash": "ef6de5c8b022888bcb58b690aab26eea",
         "phone": "+18459083686",
-        "session": "1AZWarzQBuwboQHEImyNT4oHajE00iteyOOzwFbjQp7Q1MjrO_eNZQWVZTtazEq4XKA6NqtthiFDBrsbwNAXRK0UnO_6cpUEiFhvjQF4ozme9D33B82nwJyAKs1KpU6ZaABDieJLsvX31_rXgmxGBIyG-XzoikSIjniWNW7Fv_0_Y9SOu0aN9xL_K3C2VDAO-0tXVM_qdwS7irl1VqEsR0SD_Gq7O4C7m1A3YAbHobcnasCKqaA5nnLTp-E1xTEHODJDjRObD8hT0lw_U5SjEVDg5APAn2oWH4GyRqhrS45Fgzr_MBsWBkYGZAMYaqXIxrncrSUPaFlu0eSG4T6scbvo-Ouuucx4="
+        "session": "1AZWarzgBu7O6k8nM7xZVJ_b-x3uKLPvmsWuqo4T8diF6EFdgciM29oFCaddUKCodQJNdb4Lky_vEaTnikixTq0SeM0T_AlaO6dwVmzzs3FPlt-lUnctVRQRnMSH28qtK_P8RjiaupUOfqXM2V7yP7HilYpe3owz599wvvxIr4KtBL2zkoq-HEZ7W86R_UgkhZWYXaIGVLZ5AvqnS7nK_qzKeoLcGlK10Wslose0CJEmnZSmVxYH30HxtjmO2eVPG1-hFnuxAOQysm4YcvnOFuHb4WIdHRgJ8u7PpP8adNtGgsmPBhxSiT0C1ym7rAUMjsgYwk9H622hs2qn9HKp9qJCC3QhvpYg="
     }
 ]
 
@@ -893,7 +893,7 @@ async def nc_worker(client, acc_id, cid, names):
     try:
         while task_key in NC_TASKS:
             title = names[i % len(names)]
-            I += 1
+            i += 1
             ok, reason = await execute_title_change(client, acc_id, cid, title)
             if not ok:
                 if reason == "ChatAdminRequired":
@@ -1159,7 +1159,7 @@ async def show_accounts_status(e):
 # =====================================================================
 # ㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤᴇ Π ᴇ π ᴢ 0 Πㅤ♚
 # =====================================================================
-"""📋 **ㅤㅤᴇ Π ᴇ π ᴢ 0 Πㅤ♚ USERBOT ALL COMMANDS & CONTROLS **
+HELP = """📋 **ㅤㅤᴇ Π ᴇ π ᴢ 0 Πㅤ♚ USERBOT ALL COMMANDS & CONTROLS **
 
 📱 **5-ACCOUNT MANAGEMENT & LIVE SESSION REPLACEMENT **
 - `*acc <1-5> on` / `*acc <1-5> off` ➔ Turn ON/OFF specific account
@@ -1858,7 +1858,7 @@ def register_handlers(client, acc_id):
             save_cfg()
             return await fb(e, f"✅ DM **Reply ON on `{target_cid}` [Acc {acc_id}]**")
 
-        # Exceptional Unmute (*unmute / *stop mute) — Works for replied user, @username/@chat/ID, OR current chat/DM
+        # Exceptional Unmute (*unmute / *stop mute)
         if cl.startswith(("stop mute", "stop_mute", "stopmute", "unmute", "mute stop", "mute off")):
             rem = re.sub(r"^(?:stop\s+mute|stop_mute|stopmute|unmute|mute\s+stop|mute\s+off)", "", c, flags=re.IGNORECASE).strip()
             if e.is_reply:
@@ -2178,6 +2178,17 @@ async def main():
     STOP_EVENT = asyncio.Event()
     load_cfg()
 
+    def handle_signal():
+        logging.info("Received termination signal. Exiting gracefully...")
+        if STOP_EVENT and not STOP_EVENT.is_set():
+            STOP_EVENT.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            MAIN_LOOP.add_signal_handler(sig, handle_signal)
+        except (NotImplementedError, AttributeError):
+            pass
+
     print("\n" + "="*65)
     print("  ⚡ TELETHON 5-ACCOUNT USERBOT (SPLIT MUTEALL + MUTEGCALL)")
     print("  Per-Account Isolated • Saved Messages Backup • Render Ready")
@@ -2218,7 +2229,7 @@ async def main():
         else:
             print(f"  💤 Account {aid} ({acc['phone']}) is OFF in settings.json. (Skipped)")
 
-    asyncio.create_task(heartbeat_and_ram_worker())
+    hb_task = asyncio.create_task(heartbeat_and_ram_worker())
 
     print("\n" + "="*65)
     print(f"  🚀 USERBOT RUNNING ({started_count} ACTIVE ACCOUNTS)")
@@ -2228,41 +2239,17 @@ async def main():
 
     await STOP_EVENT.wait()
 
+    hb_task.cancel()
+    save_cfg(sync_tg=False)
+    for aid in list(CLIENTS.keys()):
+        await stop_account(aid)
+    if RENDER_SERVER:
+        RENDER_SERVER.close()
+        await RENDER_SERVER.wait_closed()
+
 
 if __name__ == "__main__":
-    while True:
-        try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-
-            def handle_signal():
-                logging.info("Received termination signal. Exiting gracefully...")
-                if STOP_EVENT and not STOP_EVENT.is_set():
-                    STOP_EVENT.set()
-
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                try:
-                    loop.add_signal_handler(sig, handle_signal)
-                except (NotImplementedError, AttributeError):
-                    pass
-
-            loop.run_until_complete(main())
-            break
-        except (KeyboardInterrupt, SystemExit):
-            save_cfg(sync_tg=False)
-            for aid, cl in list(CLIENTS.items()):
-                try:
-                    if cl.is_connected():
-                        loop.run_until_complete(cl.disconnect())
-                except Exception:
-                    pass
-            if RENDER_SERVER:
-                try:
-                    RENDER_SERVER.close()
-                    loop.run_until_complete(RENDER_SERVER.wait_closed())
-                except Exception:
-                    pass
-            break
-        except BaseException as err:
-            print(f"⚠️ Loop recovered from error: {err}", flush=True)
-            time.sleep(3)
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, SystemExit):
+        save_cfg(sync_tg=False)
