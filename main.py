@@ -94,7 +94,7 @@ FILE = "settings.json"
 BACKUP_TAG = "#USERBOT_5_STATE_BACKUP"
 START_TIME = time.time()
 
-PIN_REACTION = "🔥"
+PIN_REACTION = "🤣"
 
 DEFAULT_NC_TITLES = [
     "🔥 ALPHA ZONE 🔥",
@@ -424,7 +424,7 @@ def _apply_state_dict(d):
         if k.isdigit() and int(k) in ACCOUNTS_BY_ID and len(clean_session_str(v)) > 50:
             ACCOUNTS_BY_ID[int(k)]["session"] = clean_session_str(v)
 
-    PIN_REACTION = str(d.get("pin_reaction", "🔥"))
+    PIN_REACTION = str(d.get("pin_reaction", "🤣"))
     saved_gc = d.get("gc_replies", [])
     saved_dm = d.get("dm_replies", [])
     saved_nc = d.get("nc_titles", [])
@@ -1159,9 +1159,9 @@ async def show_accounts_status(e):
 # =====================================================================
 # ㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤㅤᴇ Π ᴇ π ᴢ 0 Πㅤ♚
 # =====================================================================
-"""📋 **USERBOT ALL COMMANDS & CONTROLS **
+"""📋 **ㅤㅤᴇ Π ᴇ π ᴢ 0 Πㅤ♚ USERBOT ALL COMMANDS & CONTROLS **
 
-📱 **5-ACCOUNT MANAGEMENT & LIVE SESSION REPLACE:**
+📱 **5-ACCOUNT MANAGEMENT & LIVE SESSION REPLACEMENT **
 - `*acc <1-5> on` / `*acc <1-5> off` ➔ Turn ON/OFF specific account
 - `*acc status` / `*accs` ➔ View status of all 5 accounts
 - `*acc all on` / `*acc all off` ➔ Staggered ON / Sleep unused accounts
@@ -1575,10 +1575,10 @@ def register_handlers(client, acc_id):
                 tcid, _ = await resolve_remote_chat(client, e, rem_target)
                 st["REACT_ALL_CHATS"][str(tcid)] = emoji
                 save_cfg()
-                return await fb(e, f"🔥 **React-All `{emoji}` ON for `{tcid}` [Acc {acc_id}].**")
+                return await fb(e, f"🤣 **React-All `{emoji}` ON for `{tcid}` [Acc {acc_id}].**")
             st["REACT_ALL"] = emoji
             save_cfg()
-            return await fb(e, f"🔥 **Global React-All `{emoji}` ON [Acc {acc_id}].**")
+            return await fb(e, f"🤣 **Global React-All `{emoji}` ON [Acc {acc_id}].**")
 
         if cl.startswith("stop all react"):
             rem_target = c[14:].strip()
